@@ -6,10 +6,10 @@ Sends the data of a DIVA ERP database (HFSQL, PC SOFT) to DivaWaste, automatical
 |---|---|
 | `Fournisseur` | Suppliers |
 | `Client` | Clients |
-| `MP` + `MP_Famille` (fabric, trims, packaging, raw material families) | Raw materials, with their unit and nature |
+| `MP` + `MP_Famille` (fabric, trims, packaging, raw material families) | Raw materials, with their unit, nature and, for a fabric, its width (`Dimensions`) |
 | `Article` + `Nomenclature` (articles of the OFs sent) | Articles and their bill of materials (a material listed twice: quantities added) |
 | `OFabrication` (started or created since `since`) | OFs |
-| `MvtStock` type 1 + `MP_Lot`, priced by `LigneCmdAchat` / `LigneAchat` | Received lots, with supplier and price |
+| `MvtStock` type 1 + `MP_Lot` (named after its purchase order `CmdAchat`) | Received lots, with the supplier of the order and a price: the order line, else the last purchase invoice (`LigneAchat`) up to the reception, else the supplier's last price (`FournisseurMP`), else the value of the material sheet |
 | `MvtStock` types 6, 7 (issues) less 14, 15, 17 (returns), per OF and material | Consumption of the OFs |
 | `MvtStock` type 23 into store 18 "MAGASIN VALORISATION DES DECHETS" | Waste lots: the offcut, its fabric and its length, not weighed yet |
 
