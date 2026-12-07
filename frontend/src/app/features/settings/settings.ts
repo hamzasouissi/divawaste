@@ -122,7 +122,7 @@ export class SettingsPage {
 
 const MODULE_ICONS: Record<CompanyModule, string> = {
   production: 'precision_manufacturing', production_finance: 'payments', marketplace: 'storefront', contracts: 'handshake',
-  authorizations: 'gavel', colors: 'palette', workshop: 'qr_code_scanner',
+  authorizations: 'gavel', colors: 'palette', workshop: 'qr_code_scanner', upcycling: 'recycling',
 };
 
 /** The parts of DivaWaste the company uses, and how it works (G-02, G-03). Turning a module off only hides it. */
@@ -152,7 +152,7 @@ const MODULE_ICONS: Record<CompanyModule, string> = {
               <li [class.off]="!value(module)">
                 <span class="ico"><dw-icon>{{ icon(module) }}</dw-icon></span>
                 <label class="text" [for]="'module-' + module"><strong>{{ t('settings.modules.items.' + module + '.title') }}</strong><span>{{ t('settings.modules.items.' + module + '.hint') }}</span></label>
-                <p-toggleswitch [inputId]="'module-' + module" [ngModel]="value(module)" (ngModelChange)="toggle(module, $event)" [disabled]="busy() || (module === 'production_finance' && !value('production'))" />
+                <p-toggleswitch [inputId]="'module-' + module" [ngModel]="value(module)" (ngModelChange)="toggle(module, $event)" [disabled]="busy() || ((module === 'production_finance' || module === 'upcycling') && !value('production'))" />
               </li>
             }
           </ul>
@@ -183,7 +183,7 @@ export class ModulesPage {
   private readonly session = inject(Session);
   private readonly toast = inject(Toast);
 
-  protected readonly modules: CompanyModule[] = ['production', 'production_finance', 'marketplace', 'contracts', 'authorizations', 'colors', 'workshop'];
+  protected readonly modules: CompanyModule[] = ['production', 'production_finance', 'upcycling', 'marketplace', 'contracts', 'authorizations', 'colors', 'workshop'];
   protected readonly busy = signal(false);
   protected readonly erp = computed(() => this.session.company()?.profile?.erp ?? null);
 

@@ -28,10 +28,11 @@ final class ProductionStats
         $companyId = $this->context->companyId();
         $end = CarbonImmutable::parse($to)->addDay()->startOfDay();
 
+        // Upcycling orders make articles out of waste: their figures are the Upcycling module's.
         $orders = DB::table('production_orders as o')->join('articles as a', 'a.id', '=', 'o.article_id')
             ->leftJoin('customer_orders as c', 'c.id', '=', 'o.customer_order_id')
             ->leftJoin('production_clients as cl', fn ($join) => $join->on('cl.id', '=', DB::raw('COALESCE(c.production_client_id, a.production_client_id)')))
-            ->where('o.company_id', $companyId)
+            ->where('o.company_id', $companyId)->where('o.kind', 'production')
             ->get(['o.id', 'o.ulid', 'o.order_number', 'o.status', 'o.quantity_planned', 'o.quantity_produced', 'o.started_on', 'o.finished_on',
                 'a.id as article_id', 'a.reference', 'a.name as article_name', 'c.order_number as customer_order', 'cl.id as client_id', 'cl.name as client'])->keyBy('id');
         $stages = DB::table('production_order_steps')->where('company_id', $companyId)->get(['production_order_id', 'production_step_id', 'site_id', 'pieces_done', 'started_on', 'finished_on']);

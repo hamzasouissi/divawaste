@@ -243,7 +243,8 @@ export class Session {
 
   /** Whether the company uses a part of the product (all of them until it chose). */
   uses(module: CompanyModule): boolean {
-    return this.company()?.modules?.[module] ?? true;
+    // Upcycling is off until the company switches it on; the other modules are on until it switches them off.
+    return this.company()?.modules?.[module] ?? module !== 'upcycling';
   }
 
   /** Works with an ERP: production data come from it and are read here. */

@@ -21,6 +21,8 @@ export const routes: Routes = [
       { path: 'invitation', loadComponent: () => import('./features/auth/account-flows').then((m) => m.InvitationPage) },
     ],
   },
+  // The catalogue of upcycled products a company shows buyers: public, by its secret link.
+  { path: 'catalogue/:token', loadComponent: () => import('./features/upcycling/public-catalogue').then((m) => m.PublicCataloguePage), title: 'Catalogue' },
   { path: 'account-status', canActivate: [authGuard], loadComponent: () => import('./features/auth/account-flows').then((m) => m.AccountStatusPage) },
   {
     path: 'm',

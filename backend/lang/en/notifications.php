@@ -88,6 +88,9 @@ return [
         'activated' => ['title' => 'Your DivaWaste subscription is active', 'body' => 'The :plan plan of :company is active since :start. Your first invoice :invoice, for :amount, is available under My subscription. Payment due: :due_date, by bank transfer.'],
         'trial_ending' => ['title' => 'Your free trial ends on :date', 'body' => ':days days of trial remain. Choose a plan to keep using DivaWaste.'],
     ],
+    'upcycling' => [
+        'catalogue_request' => ['title' => 'Catalogue request — :buyer', 'body' => ':buyer sent a request from your catalogue (product: :product). Answer it or make it an order.'],
+    ],
     'company' => [
         'pending_review' => ['title' => 'Registration to review — :company', 'body' => ':company (:type) is waiting for its registration to be reviewed.'],
     ],

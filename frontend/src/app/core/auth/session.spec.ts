@@ -91,6 +91,19 @@ describe('Session', () => {
     expect(session.can('lots.view')).toBe(false);
   });
 
+  it('shows upcycling only to a company that switched it on', async () => {
+    const rights = { company_permissions: ['app.web.access', 'production.view'] };
+    const paths = (): string[] => navigationFor(session).flatMap((group) => group.items.map((item) => item.path));
+
+    await load(me(), access(rights));
+    expect(session.uses('upcycling')).toBe(false);
+    expect(session.uses('production')).toBe(true);
+    expect(paths()).not.toContain('/upcycling');
+
+    await load(me(), access({ ...rights, company: { ulid: 'C1', company_type: 'industrial', status: 'active', legal_name: 'Textile du Cap Bon', modules: { upcycling: true } } as Access['company'] }));
+    expect(paths()).toContain('/upcycling');
+  });
+
   it('keeps a company that is not active yet out of the workspace', async () => {
     await load(me(), access({ company: { ulid: 'C1', company_type: 'industrial', status: 'pending_approval', legal_name: 'Nouvelle société' } as Access['company'] }));
 

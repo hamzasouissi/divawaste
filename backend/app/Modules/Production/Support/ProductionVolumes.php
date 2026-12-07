@@ -17,7 +17,8 @@ final class ProductionVolumes
         $rows = DB::table('production_orders as o')
             ->join('production_order_steps as s', fn ($join) => $join->on('s.production_order_id', '=', 'o.id')
                 ->whereRaw('s.sequence = (select max(l.sequence) from production_order_steps l where l.production_order_id = o.id)'))
-            ->where('o.company_id', $companyId)->where('o.status', 'completed')->whereNotNull('o.finished_on')->whereNotNull('o.quantity_produced')
+            // The pieces of production (waste per piece is measured on them), not those made from waste.
+            ->where('o.company_id', $companyId)->where('o.kind', 'production')->where('o.status', 'completed')->whereNotNull('o.finished_on')->whereNotNull('o.quantity_produced')
             ->groupBy('s.site_id', DB::raw("DATE_FORMAT(o.finished_on, '%Y-%m-01')"))
             ->get(['s.site_id', DB::raw("DATE_FORMAT(o.finished_on, '%Y-%m-01') as month"), DB::raw('SUM(o.quantity_produced) as pieces')]);
 

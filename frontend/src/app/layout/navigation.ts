@@ -103,6 +103,18 @@ const NAVIGATION: Record<Exclude<Audience, 'none'>, GroupDef[]> = {
             tab('/production/lots', 'nav.tabs.productionLots', ['production.view'], 'production'),
           ],
         },
+        // Articles made out of the company's own waste (module "upcycling", off until switched on).
+        {
+          label: 'nav.upcycling',
+          icon: 'recycling',
+          tabs: [
+            tab('/upcycling', 'nav.tabs.upcyclingOrders', ['production.view'], 'upcycling', ['/upcycling/orders']),
+            tab('/upcycling/articles', 'nav.tabs.upcyclingArticles', ['production.view'], 'upcycling'),
+            tab('/upcycling/catalogue', 'nav.tabs.upcyclingCatalogue', ['production.view'], 'upcycling'),
+            tab('/upcycling/requests', 'nav.tabs.upcyclingRequests', ['production.view'], 'upcycling'),
+            tab('/upcycling/impact', 'nav.tabs.upcyclingImpact', ['production.view'], 'upcycling'),
+          ],
+        },
         {
           label: 'nav.productionReference',
           icon: 'checkroom',

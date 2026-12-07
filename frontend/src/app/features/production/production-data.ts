@@ -386,14 +386,16 @@ export const blankToNull = <T extends Record<string, unknown>>(value: T): T => O
 export class ProductionLists {
   private readonly api = inject(Api);
 
-  private all<T>(path: string): Observable<T[]> {
-    return this.api.list<T>(`production/${path}`, { per_page: 200 }).pipe(map((page) => page.data));
+  /** Every row, page after page: a company can have thousands of materials or articles. */
+  private all<T>(path: string, query: Record<string, string> = {}): Observable<T[]> {
+    return this.api.all<T>(`production/${path}`, query);
   }
 
   clients = (): Observable<Party[]> => this.all<Party>('clients');
   suppliers = (): Observable<Party[]> => this.all<Party>('suppliers');
   materials = (): Observable<RawMaterial[]> => this.all<RawMaterial>('materials');
-  articles = (): Observable<Article[]> => this.all<Article>('articles');
+  /** The articles of production; with "all", those made from waste too (an order can sell both). */
+  articles = (kind: 'standard' | 'all' = 'standard'): Observable<Article[]> => this.all<Article>('articles', kind === 'all' ? { kind: 'all' } : {});
   orders = (): Observable<CustomerOrder[]> => this.all<CustomerOrder>('orders');
   sizeGrids = (): Observable<SizeGrid[]> => this.api.get<SizeGrid[]>('production/size-grids');
   sizes = (): Observable<Size[]> => this.api.get<Size[]>('production/sizes');

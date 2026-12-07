@@ -8,12 +8,19 @@ use Illuminate\Database\Query\Builder;
 /**
  * The parts of DivaWaste a company uses, and how it works (with an ERP or not). They only shape the interface:
  * a module that is off hides its menu, its fields in the other forms and its help; rights are still checked by
- * permissions on every request. A company that never chose keeps every module, as before modules existed.
+ * permissions on every request. A company that never chose keeps every module, as before modules existed, except
+ * those that are off until switched on (upcycling).
  */
 final class CompanyModules
 {
-    /** production: OF, orders, materials; production_finance: costs and revenue; authorizations: customs exit permits. */
-    public const MODULES = ['production', 'production_finance', 'marketplace', 'contracts', 'authorizations', 'colors', 'workshop'];
+    /**
+     * production: OF, orders, materials; production_finance: costs and revenue; authorizations: customs exit permits;
+     * upcycling: articles made from the company's own waste.
+     */
+    public const MODULES = ['production', 'production_finance', 'marketplace', 'contracts', 'authorizations', 'colors', 'workshop', 'upcycling'];
+
+    /** Modules a company has only once it switches them on (the others are on until it says otherwise). */
+    public const OFF_BY_DEFAULT = ['upcycling'];
 
     /** Answers of the first onboarding step. */
     public const PROFILE = ['erp', 'production', 'hazardous', 'customs', 'marketplace'];
@@ -53,7 +60,7 @@ final class CompanyModules
     {
         $stored = $company->settings['modules'] ?? [];
 
-        return array_combine(self::MODULES, array_map(fn (string $module) => (bool) ($stored[$module] ?? true), self::MODULES));
+        return array_combine(self::MODULES, array_map(fn (string $module) => (bool) ($stored[$module] ?? ! in_array($module, self::OFF_BY_DEFAULT, true)), self::MODULES));
     }
 
     /**
@@ -72,9 +79,10 @@ final class CompanyModules
     public static function set(Company $company, array $modules): void
     {
         $merged = array_intersect_key($modules, array_flip(self::MODULES)) + self::of($company);
-        // Costs and revenue are computed from production data: they cannot be on without it.
+        // Costs and revenue, and upcycling orders, are made of production data: they cannot be on without it.
         if (! $merged['production']) {
             $merged['production_finance'] = false;
+            $merged['upcycling'] = false;
         }
         $company->forceFill(['settings' => ['modules' => array_map('boolval', $merged)] + ($company->settings ?? [])])->save();
     }

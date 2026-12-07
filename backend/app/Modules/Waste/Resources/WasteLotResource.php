@@ -30,6 +30,10 @@ class WasteLotResource extends JsonResource
             'lot_number' => $this->lot_number,
             'status' => $this->status,
             'closed_reason' => $this->closed_reason,
+            // Made into articles on site: the upcycling order that used it, and when.
+            'upcycled' => $this->closed_reason === 'upcycled' ? (($use = DB::table('production_order_waste_lots as u')->join('production_orders as o', 'o.id', '=', 'u.production_order_id')
+                ->where('u.waste_lot_id', $this->id)->first(['o.ulid', 'o.order_number', 'u.used_on', 'u.weight_kg'])) === null ? null
+                : ['order' => $use->ulid, 'order_number' => $use->order_number, 'used_on' => $use->used_on, 'weight_kg' => (string) $use->weight_kg]) : null,
             'origin_type' => $this->origin_type,
             'site' => $named($this->site),
             'zone' => $named($this->zone),

@@ -27,7 +27,8 @@ class ReferenceDataTest extends TestCase
         $this->assertSame(1, DB::table('zone_types')->where('code', 'waste_storage')->where('is_waste_storage', true)->count());
         $this->assertSame(3, DB::table('currencies')->where('code', 'TND')->value('minor_unit'));
         $this->assertSame(['TN'], DB::table('countries')->where('is_signup_enabled', true)->pluck('iso2')->all());
-        $this->assertSame(3, DB::table('treatment_channels')->where('is_valorization', true)->count());
+        // Reuse, upcycling, recycling, energy recovery.
+        $this->assertSame(4, DB::table('treatment_channels')->where('is_valorization', true)->count());
     }
 
     public function test_translated_names_round_trip_utf8(): void

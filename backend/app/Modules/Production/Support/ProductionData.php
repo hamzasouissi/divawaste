@@ -192,7 +192,7 @@ final class ProductionData
         $total = fn (string $key) => $cut->isEmpty() ? null : CuttingWaste::round($cut->reduce(fn (string $sum, array $line) => bcadd($sum, $line[$key] ?? '0', 8), '0'), 4);
 
         return [
-            'ulid' => $article->ulid, 'reference' => $article->reference, 'name' => $article->name, 'family' => $article->family,
+            'ulid' => $article->ulid, 'reference' => $article->reference, 'name' => $article->name, 'family' => $article->family, 'kind' => $article->kind,
             'client' => $this->named('production_clients', $article->production_client_id),
             'notes' => $article->notes, 'is_active' => $article->is_active,
             'materials' => $materials->map(fn (array $line) => array_diff_key($line, ['fabric_kg_exact' => 0, 'waste_kg_exact' => 0, 'by_type_exact' => 0, 'other_kg_exact' => 0]))->values(),
@@ -281,7 +281,7 @@ final class ProductionData
                 'pieces_done' => $step->pieces_done === null ? null : (int) $step->pieces_done, 'started_on' => $step->started_on, 'finished_on' => $step->finished_on]);
 
         $data = [
-            'ulid' => $of->ulid, 'order_number' => $of->order_number,
+            'ulid' => $of->ulid, 'order_number' => $of->order_number, 'kind' => $of->kind,
             'article' => ['ulid' => $article->ulid, 'reference' => $article->reference, 'name' => $article->name],
             'customer_order' => $order === null ? null : ['ulid' => $order->ulid, 'order_number' => $order->order_number],
             // The client of the order, or the client the article is made for.

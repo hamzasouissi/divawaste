@@ -18,7 +18,7 @@ class Article extends Model
     use BelongsToCompany;
     use HasPublicUlid;
 
-    protected $fillable = ['ulid', 'reference', 'name', 'family', 'production_client_id', 'notes', 'is_active'];
+    protected $fillable = ['ulid', 'reference', 'name', 'family', 'kind', 'production_client_id', 'notes', 'is_active'];
 
     protected function casts(): array
     {

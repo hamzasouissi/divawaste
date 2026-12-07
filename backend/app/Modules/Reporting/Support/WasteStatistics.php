@@ -16,6 +16,8 @@ use Illuminate\Support\Facades\DB;
  *   provider has entered it, otherwise at the departure weight.
  * - Recovery rate and landfill share are measured on the evacuated waste whose treatment channel has been
  *   declared by the provider; the undeclared part is reported separately instead of being guessed.
+ * - Waste made into articles on site by an upcycling order (module "upcycling") never leaves: it is recovered, by the
+ *   channel "upcycling", on the day the order used it, and counts in the recovery rate with the waste treated.
  */
 final class WasteStatistics
 {
@@ -33,9 +35,10 @@ final class WasteStatistics
         $byChannel = $evacuated()->leftJoin('treatment_channels as ch', 'ch.id', '=', 'pl.actual_treatment_channel_id')
             ->groupBy('ch.code', 'ch.is_valorization', 'ch.is_landfill', 'ch.hierarchy_rank')->orderBy('ch.hierarchy_rank')
             ->get(['ch.code', 'ch.is_valorization', 'ch.is_landfill', DB::raw($this->weight().' as kg')]);
+        $upcycledKg = $this->upcycled($from, $to, $siteIds);
         $declared = $byChannel->whereNotNull('code');
-        $declaredKg = $this->sum($declared);
-        $recoveredKg = $this->sum($declared->where('is_valorization', 1));
+        $declaredKg = bcadd($this->sum($declared), $upcycledKg, 3);
+        $recoveredKg = bcadd($this->sum($declared->where('is_valorization', 1)), $upcycledKg, 3);
         $landfillKg = $this->sum($declared->where('is_landfill', 1));
         $generatedKg = (string) ($generated()->sum('l.net_weight_kg') ?: '0');
         $pieces = (int) DB::table('production_volumes')->where('company_id', $this->context->companyId())
@@ -56,6 +59,8 @@ final class WasteStatistics
                 'hazardous_kg' => $this->kg((string) ($generated()->where('l.is_hazardous', true)->sum('l.net_weight_kg') ?: '0')),
                 'evacuated_kg' => $this->kg($this->sum($byChannel)),
                 'recovered_kg' => $this->kg($recoveredKg),
+                // Of which made into articles on site.
+                'upcycled_kg' => $this->kg($upcycledKg),
                 'landfill_kg' => $this->kg($landfillKg),
                 'undeclared_channel_kg' => $this->kg($this->sum($byChannel->whereNull('code'))),
                 'recovery_rate_pct' => $this->pct($recoveredKg, $declaredKg),
@@ -76,10 +81,10 @@ final class WasteStatistics
             'by_site' => $generated()->join('sites as s', 's.id', '=', 'l.site_id')->groupBy('s.ulid', 's.name')->orderByDesc('kg')
                 ->get(['s.ulid as site', 's.name', DB::raw('COALESCE(SUM(l.net_weight_kg), 0) as kg'), DB::raw('COUNT(*) as lots'), DB::raw('SUM(l.net_weight_kg IS NULL) as unweighed')])
                 ->map(fn ($row) => ['site' => $row->site, 'name' => $row->name, 'kg' => $this->kg((string) $row->kg), 'lots' => (int) $row->lots, 'unweighed_lots' => (int) $row->unweighed])->all(),
-            'by_channel' => $byChannel->map(fn ($row) => [
+            'by_channel' => $this->withUpcycled($byChannel->map(fn ($row) => [
                 'channel' => $row->code, 'is_valorization' => (bool) $row->is_valorization, 'is_landfill' => (bool) $row->is_landfill,
                 'kg' => $this->kg((string) $row->kg),
-            ])->values()->all(),
+            ])->values()->all(), $upcycledKg),
         ];
     }
 
@@ -108,6 +113,41 @@ final class WasteStatistics
         }
 
         return $months;
+    }
+
+    /**
+     * Kilograms of waste the company's upcycling orders used in the period, from lots of these sites.
+     *
+     * @param  list<int>|null  $siteIds
+     */
+    private function upcycled(Carbon $from, Carbon $to, ?array $siteIds): string
+    {
+        return bcadd((string) (DB::table('production_order_waste_lots as u')->join('waste_lots as l', 'l.id', '=', 'u.waste_lot_id')
+            ->where('u.company_id', $this->context->companyId())->whereBetween('u.used_on', [$from->toDateString(), $to->toDateString()])
+            ->when($siteIds !== null, fn (Builder $query) => $query->whereIn('l.site_id', $siteIds))->sum('u.weight_kg') ?: '0'), '0', 3);
+    }
+
+    /**
+     * The channels with the waste upcycled on site added to "upcycling" (where a partner's upcycling may already be).
+     *
+     * @param  list<array<string, mixed>>  $channels
+     * @return list<array<string, mixed>>
+     */
+    private function withUpcycled(array $channels, string $upcycledKg): array
+    {
+        if (bccomp($upcycledKg, '0', 3) <= 0) {
+            return $channels;
+        }
+        foreach ($channels as $index => $channel) {
+            if ($channel['channel'] === 'upcycling') {
+                $channels[$index]['kg'] = $this->kg(bcadd((string) $channel['kg'], $upcycledKg, 3));
+
+                return $channels;
+            }
+        }
+        $channels[] = ['channel' => 'upcycling', 'is_valorization' => true, 'is_landfill' => false, 'kg' => $this->kg($upcycledKg)];
+
+        return $channels;
     }
 
     /**

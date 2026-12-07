@@ -39,6 +39,8 @@ final class WasteRegister
             ->leftJoin('pickups as p', 'p.id', '=', 'pl.pickup_id')
             ->leftJoin('companies as pc', 'pc.id', '=', 'p.provider_company_id')->leftJoin('external_partners as xp', 'xp.id', '=', 'p.external_provider_id')
             ->leftJoin('treatment_channels as ch', 'ch.id', '=', 'pl.actual_treatment_channel_id')
+            // Or the upcycling order that made it into articles on site (module "upcycling").
+            ->leftJoin('production_order_waste_lots as u', 'u.waste_lot_id', '=', 'l.id')->leftJoin('production_orders as uo', 'uo.id', '=', 'u.production_order_id')
             ->where('l.company_id', $this->context->companyId())->whereNull('l.deleted_at')
             ->where('l.generated_at', '>=', $from)->where('l.generated_at', '<', $to->copy()->addDay()->startOfDay())
             ->when($siteIds !== null, fn (Builder $query) => $query->whereIn('l.site_id', $siteIds))
@@ -46,7 +48,7 @@ final class WasteRegister
             ->orderBy('l.generated_at')->orderBy('l.id')
             ->select(['l.ulid', 'l.generated_at', 'l.lot_number', 's.name as site', 'z.name as zone', 't.name as waste_type', 'rc.code as regulatory_code',
                 'l.is_hazardous', 'l.net_weight_kg', 'l.weight_basis', 'l.quantity', 'lu.code as unit', 'l.origin_type', 'l.status', 'p.pickup_number', 'p.collected_at', DB::raw('COALESCE(pc.legal_name, xp.legal_name) as provider'),
-                'pl.received_weight_kg', 'ch.code as channel', 'ch.name as channel_name']);
+                'pl.received_weight_kg', 'ch.code as channel', 'ch.name as channel_name', 'u.used_on as upcycled_on', 'uo.order_number as upcycling_order']);
     }
 
     /**
@@ -74,7 +76,10 @@ final class WasteRegister
             'collected_at' => $row->collected_at === null ? null : Carbon::parse($row->collected_at, 'UTC')->toIso8601ZuluString(),
             'provider' => $row->provider,
             'received_weight_kg' => $row->received_weight_kg === null ? null : (string) $row->received_weight_kg,
-            'channel' => $row->channel,
+            // Made into articles on site: no pickup, the upcycling order and its day instead.
+            'channel' => $row->channel ?? ($row->upcycling_order === null ? null : 'upcycling'),
+            'upcycling_order' => $row->upcycling_order,
+            'upcycled_on' => $row->upcycled_on,
         ];
     }
 
@@ -94,9 +99,11 @@ final class WasteRegister
             $row->net_weight_kg === null ? null : (float) $row->net_weight_kg,
             $row->quantity === null || in_array($row->unit, [null, 'kg', 't'], true) ? null : rtrim(rtrim(number_format((float) $row->quantity, 3, ',', ' '), '0'), ',').' '.__('documents.units.'.$row->unit),
             __('exports.origin.'.$row->origin_type), __('exports.lot_status.'.$row->status),
-            $row->pickup_number, $date($row->collected_at), $row->provider,
+            $row->pickup_number ?? $row->upcycling_order,
+            $row->upcycled_on !== null && $row->collected_at === null ? Carbon::parse($row->upcycled_on)->format('d/m/Y') : $date($row->collected_at), $row->provider,
             $row->received_weight_kg === null ? null : (float) $row->received_weight_kg,
-            $row->channel_name === null ? null : (json_decode((string) $row->channel_name, true)['fr'] ?? $row->channel),
+            $row->upcycling_order !== null && $row->channel_name === null ? __('upcycling.register_channel', ['order' => $row->upcycling_order])
+                : ($row->channel_name === null ? null : (json_decode((string) $row->channel_name, true)['fr'] ?? $row->channel)),
         ];
     }
 }

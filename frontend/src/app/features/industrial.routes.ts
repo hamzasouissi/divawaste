@@ -44,6 +44,13 @@ export const INDUSTRIAL_ROUTES: Routes = [
   { path: 'production/manufacturing-orders', canActivate: [permissionGuard('production.view')], loadComponent: () => import('./production/orders').then((m) => m.ManufacturingOrdersPage), title: 'Ordres de fabrication — DivaWaste' },
   { path: 'production/manufacturing-orders/:ulid', canActivate: [permissionGuard('production.view')], loadComponent: () => import('./production/of-detail').then((m) => m.OfDetailPage), title: 'Ordre de fabrication — DivaWaste' },
   { path: 'production/stats', canActivate: [permissionGuard('production.stats.view')], loadComponent: () => import('./production/stats').then((m) => m.ProductionStatsPage), title: 'Statistiques de production — DivaWaste' },
+  // Upcycling: articles made out of the company's own waste (module "upcycling"), with production's rights.
+  { path: 'upcycling', canActivate: [permissionGuard('production.view')], loadComponent: () => import('./upcycling/upcycling').then((m) => m.UpcyclingOrdersPage), title: 'Upcycling — DivaWaste' },
+  { path: 'upcycling/orders/:ulid', canActivate: [permissionGuard('production.view')], loadComponent: () => import('./upcycling/upcycling-order').then((m) => m.UpcyclingOrderPage), title: "Ordre d'upcycling — DivaWaste" },
+  { path: 'upcycling/articles', canActivate: [permissionGuard('production.view')], loadComponent: () => import('./upcycling/upcycling').then((m) => m.UpcycledArticlesPage), title: 'Articles upcyclés — DivaWaste' },
+  { path: 'upcycling/catalogue', canActivate: [permissionGuard('production.view')], loadComponent: () => import('./upcycling/catalogue').then((m) => m.CataloguePage), title: 'Catalogue upcyclé — DivaWaste' },
+  { path: 'upcycling/requests', canActivate: [permissionGuard('production.view')], loadComponent: () => import('./upcycling/catalogue').then((m) => m.CatalogueRequestsPage), title: 'Demandes du catalogue — DivaWaste' },
+  { path: 'upcycling/impact', canActivate: [permissionGuard('production.view')], loadComponent: () => import('./upcycling/upcycling').then((m) => m.UpcyclingImpactPage), title: 'Impact de l’upcycling — DivaWaste' },
   { path: 'production/import', canActivate: [permissionGuard('production.manage')], loadComponent: () => import('./production/import').then((m) => m.ImportPage), title: 'Import — DivaWaste' },
   { path: 'reports', canActivate: [permissionGuard('reports.view')], loadComponent: () => import('./reports/reports').then((m) => m.ReportsPage), title: 'Rapports — DivaWaste' },
   { path: 'sites', canActivate: [permissionGuard('sites.view')], loadComponent: () => import('./sites/sites').then((m) => m.SitesPage), title: 'Sites — DivaWaste' },

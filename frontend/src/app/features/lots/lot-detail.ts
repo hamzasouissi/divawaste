@@ -101,6 +101,10 @@ type LotAction = 'weigh' | 'pickup' | 'print' | 'store' | 'split' | 'sell' | 'or
                         <div><dt>{{ t('lots.regulatoryCode') }}</dt><dd class="dw-mono">{{ l.regulatory_code ?? '—' }}</dd></div>
                         <div><dt>{{ t('lots.origin') }}</dt><dd>{{ t('origin.' + l.origin_type) }}</dd></div>
                         <div><dt>{{ t('lots.generatedAt') }}</dt><dd>{{ l.generated_at | dwDate: 'datetime' }}</dd></div>
+                        @if (l.upcycled; as u) {
+                          <div><dt>{{ t('lots.upcycledIn') }}</dt><dd><a class="dw-mono" [routerLink]="['/upcycling/orders', u.order]">{{ u.order_number }}</a>
+                            <span class="dw-faint"> · {{ t('lots.upcycledOn', { date: (u.used_on | dwDate) }) }}</span></dd></div>
+                        }
                         @if (l.scrap_reason || l.scrap_note) {
                           <div class="wide"><dt>{{ t('lots.scrapReason') }}</dt><dd class="scrap">
                             @if (l.scrap_reason) { <dw-scrap-reason [reason]="l.scrap_reason" /> }

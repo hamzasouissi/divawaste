@@ -26,6 +26,10 @@ final class TableClassification
         'customer_orders', 'customer_order_lines', 'production_orders', 'production_order_steps', 'production_order_consumptions',
         'size_grids', 'cutting_spreads', 'sizes', 'raw_material_waste_types',
         'produced_lots', 'production_order_expenses', 'customer_order_invoices',
+        // Upcycling: what an upcycled article takes of each waste type, and the waste lots an upcycling order used.
+        'article_waste_inputs', 'production_order_waste_lots',
+        // Its catalogue: the public link, a sheet per product with its photos, and the requests of buyers.
+        'upcycling_catalogues', 'catalogue_products', 'catalogue_product_photos', 'catalogue_requests',
         // Party-shared: owner company_id + provider/transporter columns.
         'pickups', 'pickup_lots',
         // The bourse: owned by the seller; negotiations and proposals shared with their buyer.

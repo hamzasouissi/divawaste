@@ -387,7 +387,11 @@ Route::middleware(['auth:sanctum', 'tenant'])->prefix('production')->group(funct
     Route::get('articles', function (Request $request, ProductionData $data) use ($view, $like, $page, $paged) {
         $view($request);
 
+        // The articles of production; those made from waste are listed by the Upcycling module (kind=all: every one).
+        $kind = $request->string('kind')->toString() ?: 'standard';
+
         return $paged(Article::query()
+            ->when($kind !== 'all', fn (Builder $query) => $query->where('kind', $kind === 'upcycled' ? 'upcycled' : 'standard'))
             ->when(! $request->boolean('with_inactive'), fn (Builder $query) => $query->where('is_active', true))
             ->when($request->string('search')->toString(), fn (Builder $query, string $value) => $query->where(fn (Builder $q) => $q->where('name', 'like', $like($value))->orWhere('reference', 'like', $like($value))))
             ->when($request->string('client')->toString(), fn (Builder $query, string $value) => $query->whereIn('production_client_id', ProductionClient::query()->select('id')->where('ulid', strtoupper($value))))
@@ -647,7 +651,8 @@ Route::middleware(['auth:sanctum', 'tenant'])->prefix('production')->group(funct
     Route::get('manufacturing-orders', function (Request $request, ProductionData $data) use ($view, $like, $page, $paged) {
         $view($request);
 
-        return $paged(ProductionOrder::query()
+        // The OFs of production; upcycling orders are listed by the Upcycling module.
+        return $paged(ProductionOrder::query()->where('kind', 'production')
             ->when($request->string('status')->toString(), fn (Builder $query, string $value) => $query->where('status', $value))
             ->when($request->string('search')->toString(), fn (Builder $query, string $value) => $query->where('order_number', 'like', $like($value)))
             ->when($request->string('customer_order')->toString(), fn (Builder $query, string $value) => $query->whereIn('customer_order_id', CustomerOrder::query()->select('id')->where('ulid', strtoupper($value))))

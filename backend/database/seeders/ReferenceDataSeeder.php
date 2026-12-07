@@ -129,6 +129,8 @@ class ReferenceDataSeeder extends Seeder
 
         $this->upsert('treatment_channels', 'code', $this->vocabulary([
             'reuse' => ['Réutilisation', 'Reuse', ['is_valorization' => true, 'hierarchy_rank' => 1]],
+            // The company's own waste made into articles in its workshop (module "upcycling"), or by a partner.
+            'upcycling' => ['Surcyclage (upcycling)', 'Upcycling', ['is_valorization' => true, 'hierarchy_rank' => 1]],
             'recycling' => ['Recyclage', 'Recycling', ['is_valorization' => true, 'hierarchy_rank' => 2]],
             'energy_recovery' => ['Valorisation énergétique', 'Energy recovery', ['is_valorization' => true, 'hierarchy_rank' => 3]],
             'incineration' => ['Incinération sans valorisation', 'Incineration', ['is_valorization' => false, 'hierarchy_rank' => 4]],

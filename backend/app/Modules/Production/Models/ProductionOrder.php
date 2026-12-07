@@ -18,7 +18,7 @@ class ProductionOrder extends Model
     use BelongsToCompany;
     use HasPublicUlid;
 
-    protected $fillable = ['ulid', 'order_number', 'article_id', 'customer_order_id', 'quantity_planned', 'quantity_produced', 'size_grid_id', 'size_quantities', 'started_on', 'finished_on', 'status', 'notes'];
+    protected $fillable = ['ulid', 'order_number', 'kind', 'article_id', 'customer_order_id', 'quantity_planned', 'quantity_produced', 'size_grid_id', 'size_quantities', 'started_on', 'finished_on', 'status', 'notes'];
 
     protected function casts(): array
     {

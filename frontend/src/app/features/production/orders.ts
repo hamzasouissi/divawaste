@@ -96,7 +96,8 @@ export class OrderDialog {
 
   protected readonly statuses = ORDER_STATUSES;
   protected readonly clients = toSignal(this.lists.clients(), { initialValue: [] });
-  protected readonly articles = toSignal(this.lists.articles(), { initialValue: [] });
+  // A client order can sell any article, those made from waste included.
+  protected readonly articles = toSignal(this.lists.articles('all'), { initialValue: [] });
   protected readonly busy = signal(false);
   protected readonly money = inject(Session).can('production.finance.view');
   protected readonly lines = this.fb.array((this.data?.lines ?? []).map((line) => this.line(line.article, line.quantity, line.unit_price ? String(+line.unit_price) : '')));

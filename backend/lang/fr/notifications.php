@@ -155,6 +155,9 @@ return [
         'activated' => ['title' => 'Votre abonnement DivaWaste est activé', 'body' => 'La formule « :plan » de :company est active depuis le :start. Votre première facture :invoice, d\'un montant de :amount, est disponible dans « Mon abonnement ». Échéance de paiement : :due_date, par virement bancaire.'],
         'trial_ending' => ['title' => 'Votre essai gratuit se termine le :date', 'body' => 'Il reste :days jours d\'essai. Choisissez une formule pour continuer à utiliser DivaWaste.'],
     ],
+    'upcycling' => [
+        'catalogue_request' => ['title' => 'Demande sur le catalogue — :buyer', 'body' => ':buyer a envoyé une demande depuis votre catalogue (produit : :product). Répondez-lui ou faites-en une commande.'],
+    ],
     'company' => [
         'pending_review' => ['title' => 'Inscription à valider — :company', 'body' => ':company (:type) attend la validation de son inscription.'],
     ],

@@ -60,7 +60,7 @@ export interface Company {
   approved_at: string | null;
 }
 
-export type CompanyModule = 'production' | 'production_finance' | 'marketplace' | 'contracts' | 'authorizations' | 'colors' | 'workshop';
+export type CompanyModule = 'production' | 'production_finance' | 'marketplace' | 'contracts' | 'authorizations' | 'colors' | 'workshop' | 'upcycling';
 export type CompanyProfileKey = 'erp' | 'production' | 'hazardous' | 'customs' | 'marketplace';
 export type CompanyIndustry = 'textile' | 'agriculture' | 'food' | 'metal' | 'plastics' | 'chemicals' | 'construction' | 'other';
 export const COMPANY_INDUSTRIES: readonly CompanyIndustry[] = ['textile', 'agriculture', 'food', 'metal', 'plastics', 'chemicals', 'construction', 'other'];
@@ -351,6 +351,8 @@ export interface Lot {
   lot_number: string;
   status: LotStatus;
   closed_reason: string | null;
+  /** Made into articles on site: the upcycling order that used it. */
+  upcycled?: { order: string; order_number: string; used_on: string; weight_kg: string } | null;
   origin_type: 'created' | 'split' | 'grouping';
   site: Named | null;
   zone: Named | null;

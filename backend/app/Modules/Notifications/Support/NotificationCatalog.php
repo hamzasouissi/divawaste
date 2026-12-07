@@ -70,6 +70,8 @@ final class NotificationCatalog
         'subscription.activated' => ['mail' => true],
         'subscription.trial_ending' => ['mail' => true],
         'company.pending_review' => ['mail' => true],
+        // A buyer wrote from the public catalogue of upcycled products.
+        'upcycling.catalogue_request' => ['mail' => true],
     ];
 
     public const CHANNELS = ['mail', 'database'];
