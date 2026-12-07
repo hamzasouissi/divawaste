@@ -1,0 +1,25 @@
+{
+  "hfsql": { "server": "192.168.100.250", "port": 4900, "database": "scoop", "user": "admin", "password": "" },
+  "divawaste": { "url": "https://greengenius.earth" },
+
+  "since": "2025-01-01",
+
+  "material_families": [1, 2, 3, 10],
+  "fabric_family": 1,
+  "natures": { "1": "tissu", "2": "fourniture", "3": "emballage", "10": "autre" },
+  "materials_scope": "used",
+
+  "send_prices": true,
+  "currencies": { "1": "TND", "2": "EUR" },
+  "default_currency": "TND",
+
+  "waste": {
+    "stores": [18],
+    "movement_types": [23],
+    "site": "SFX",
+    "zone": null,
+    "waste_type": "CHUTES"
+  },
+
+  "chunk_rows": 2000
+}

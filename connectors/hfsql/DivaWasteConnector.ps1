@@ -1,0 +1,480 @@
+﻿<#
+.SYNOPSIS
+    Sends the data of a DIVA ERP (HFSQL database) to DivaWaste: suppliers, clients, raw materials, articles with their
+    bill of materials, OFs, received lots with their price, consumptions of the OFs, and the offcuts put in the waste store.
+
+.DESCRIPTION
+    Runs on a Windows machine of the client's network that reaches the HFSQL server (ODBC driver "HFSQL" installed).
+    It only reads the ERP (SELECT) and only calls out: DivaWaste's import API, with an API key, over HTTPS.
+
+    Each run reads the ERP, keeps only the lines that changed since the last run (a fingerprint per line, kept in the
+    state folder) and sends them, in the order DivaWaste needs them (materials before the articles that use them...).
+    A line DivaWaste refuses is sent again next time; the reason is in the log.
+
+      .\DivaWasteConnector.ps1 -SetKey              keep the API key (encrypted for this Windows user)
+      .\DivaWasteConnector.ps1 -Export              write what would be sent to .\export, send nothing
+      .\DivaWasteConnector.ps1 -DryRun              DivaWaste checks everything and writes nothing
+      .\DivaWasteConnector.ps1                      send
+      .\DivaWasteConnector.ps1 -Only materials,articles -Full    those targets only, every line again
+
+.NOTES
+    Windows PowerShell 5.1 or later. See README.md.
+#>
+[CmdletBinding()]
+param(
+    [string]$Config = '',
+    [switch]$SetKey,
+    [switch]$Export,
+    [switch]$DryRun,
+    [switch]$Full,
+    [string[]]$Only
+)
+
+$ErrorActionPreference = 'Stop'
+if ($Config -eq '') { $Config = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'config.json' }
+Set-StrictMode -Version 1.0
+$Invariant = [Globalization.CultureInfo]::InvariantCulture
+$Targets = @('suppliers', 'clients', 'materials', 'articles', 'manufacturing_orders', 'received_lots', 'consumptions', 'waste_lots')
+# DivaWaste's fields for each target, in the order of the file sent (docs: GET /api/v1/production/imports/targets).
+$Fields = @{
+    suppliers            = @('code', 'name', 'email', 'phone')
+    clients              = @('code', 'name', 'email', 'phone')
+    materials            = @('reference', 'name', 'category', 'nature', 'unit', 'supplier', 'waste_type', 'width_cm')
+    articles             = @('reference', 'name', 'family', 'client', 'material', 'quantity_per_piece')
+    manufacturing_orders = @('order_number', 'article', 'quantity_planned', 'client', 'started_on', 'finished_on')
+    received_lots        = @('material', 'batch_number', 'supplier', 'received_on', 'batch_quantity', 'unit_price', 'currency', 'external_reference')
+    consumptions         = @('manufacturing_order', 'material', 'consumed_quantity', 'consumed_on')
+    waste_lots           = @('site', 'zone', 'waste_type', 'material', 'material_quantity', 'material_unit', 'generated_at', 'manufacturing_order', 'notes', 'external_reference')
+}
+# What makes a line the same line from one run to the next.
+$Keys = @{
+    suppliers = @('code'); clients = @('code'); materials = @('reference'); articles = @('reference', 'material')
+    manufacturing_orders = @('order_number'); received_lots = @('material', 'batch_number'); consumptions = @('manufacturing_order', 'material'); waste_lots = @('external_reference')
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Configuration, log, state
+
+$Settings = Get-Content -Raw -Encoding UTF8 $Config | ConvertFrom-Json
+$Base = Split-Path -Parent (Resolve-Path $Config)
+$StateDir = Join-Path $Base 'state'
+$LogDir = Join-Path $Base 'logs'
+$KeyFile = Join-Path $Base 'api-key.dat'
+New-Item -ItemType Directory -Force $StateDir, $LogDir | Out-Null
+$LogFile = Join-Path $LogDir ('connector-' + (Get-Date -Format 'yyyy-MM-dd') + '.log')
+
+function Write-Log([string]$Message, [string]$Level = 'INFO') {
+    $line = '{0} {1,-5} {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Level, $Message
+    # Shared: a log open in an editor does not stop the run, and a log that cannot be written is not a failure.
+    try {
+        $stream = New-Object IO.FileStream($LogFile, [IO.FileMode]::Append, [IO.FileAccess]::Write, [IO.FileShare]::ReadWrite)
+        $writer = New-Object IO.StreamWriter($stream, (New-Object Text.UTF8Encoding $false))
+        $writer.WriteLine($line)
+        $writer.Dispose()
+    } catch { }
+    if ($Level -eq 'ERROR') { Write-Host $line -ForegroundColor Red } elseif ($Level -eq 'WARN') { Write-Host $line -ForegroundColor Yellow } else { Write-Host $line }
+}
+
+function Read-State([string]$Name) {
+    $path = Join-Path $StateDir "$Name.json"
+    $map = @{}
+    if (Test-Path $path) {
+        $json = Get-Content -Raw -Encoding UTF8 $path | ConvertFrom-Json
+        foreach ($p in $json.PSObject.Properties) { $map[$p.Name] = $p.Value }
+    }
+    return $map
+}
+
+function Save-State([string]$Name, [hashtable]$Map) {
+    $path = Join-Path $StateDir "$Name.json"
+    [IO.File]::WriteAllText($path, ($Map | ConvertTo-Json -Depth 3 -Compress), (New-Object Text.UTF8Encoding $false))
+}
+
+if ($SetKey) {
+    $secure = Read-Host 'DivaWaste API key (Settings > API keys)' -AsSecureString
+    # DPAPI: only this Windows user, on this machine, can read it back. The scheduled task must run as this user.
+    ConvertFrom-SecureString $secure | Set-Content -Path $KeyFile -Encoding ASCII
+    Write-Host "Key kept in $KeyFile (readable by $env:USERNAME on $env:COMPUTERNAME only)."
+    return
+}
+
+function Get-ApiKey {
+    if ($env:DIVAWASTE_API_KEY) { return $env:DIVAWASTE_API_KEY }
+    if (-not (Test-Path $KeyFile)) { throw "No API key: run .\DivaWasteConnector.ps1 -SetKey first (or set DIVAWASTE_API_KEY)." }
+    $secure = Get-Content $KeyFile | ConvertTo-SecureString
+    return [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The ERP, read only
+
+$h = $Settings.hfsql
+$Connection = New-Object Data.Odbc.OdbcConnection ("DRIVER={HFSQL};Server Name=$($h.server);Server Port=$($h.port);Database=$($h.database);UID=$($h.user);PWD=$($h.password);")
+
+function Invoke-Query([string]$Sql) {
+    if ($Sql -notmatch '^\s*SELECT\b') { throw 'The connector only reads the ERP.' }
+    $command = $Connection.CreateCommand()
+    $command.CommandText = $Sql
+    $command.CommandTimeout = 600
+    $table = New-Object Data.DataTable
+    [void](New-Object Data.Odbc.OdbcDataAdapter $command).Fill($table)
+    return , $table
+}
+
+function Text($Value) {
+    if ($null -eq $Value -or $Value -is [DBNull]) { return '' }
+    if ($Value -is [DateTime]) { return $Value.ToString('yyyy-MM-dd', $Invariant) }
+    if ($Value -is [double] -or $Value -is [single] -or $Value -is [decimal]) { return ([math]::Round([double]$Value, 4)).ToString($Invariant) }
+    return ([string]$Value).Trim()
+}
+
+function Day($Value, [switch]$Planned) {
+    if ($null -eq $Value -or $Value -is [DBNull] -or $Value -isnot [DateTime] -or $Value.Year -lt 1990) { return '' }
+    # A date to come is not one DivaWaste takes for a lot or a consumption (an OF may plan one).
+    if (-not $Planned -and $Value -gt (Get-Date)) { return (Get-Date).ToString('yyyy-MM-dd', $Invariant) }
+    return $Value.ToString('yyyy-MM-dd', $Invariant)
+}
+
+$Since = [DateTime]::ParseExact([string]$Settings.since, 'yyyy-MM-dd', $Invariant)
+$SinceSql = "'" + $Since.ToString('yyyyMMdd') + "'"
+$Families = (@($Settings.material_families) | ForEach-Object { [int]$_ }) -join ', '
+
+# The ERP's units, as DivaWaste names them; a material without a unit is counted in metres when it is a fabric.
+$UnitWords = @{ 'PCS' = 'piece'; 'PC' = 'piece'; 'P' = 'piece'; 'PIS' = 'piece'; 'C' = 'piece'; 'U' = 'piece'; 'M' = 'm'; 'MTRS' = 'm'; 'ML' = 'm'; 'KG' = 'kg'; 'L' = 'l' }
+function Unit([string]$Word, [int]$Family) {
+    $key = $Word.Trim().ToUpperInvariant()
+    if ($UnitWords.ContainsKey($key)) { return $UnitWords[$key] }
+    if ($Family -eq [int]$Settings.fabric_family) { return 'm' }
+    return 'piece'
+}
+
+# A reference given once stays: the first of several ERP lines that share a code keeps it, the others get "-<ERP id>".
+$References = Read-State 'references'
+$Taken = @{}
+foreach ($kind in @($References.Keys)) {
+    $map = @{}
+    foreach ($p in $References[$kind].PSObject.Properties) { $map[$p.Name] = [string]$p.Value; $Taken["$kind|$($p.Value)"] = $true }
+    $References[$kind] = $map
+}
+function Reference([string]$Kind, $Id, [string]$Code, [string]$Prefix) {
+    if (-not $References.ContainsKey($Kind)) { $References[$Kind] = @{} }
+    $id = [string]$Id
+    if ($References[$Kind].ContainsKey($id)) { return $References[$Kind][$id] }
+    $ref = $Code.Trim()
+    if ($ref -eq '') { $ref = "$Prefix$id" }
+    if ($Taken.ContainsKey("$Kind|$ref")) { $ref = "$ref-$id" }
+    $References[$Kind][$id] = $ref
+    $Taken["$Kind|$ref"] = $true
+    return $ref
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# What is read
+
+function Read-Erp {
+    $rows = @{}
+    foreach ($t in $Targets) { $rows[$t] = New-Object Collections.ArrayList }
+    $mp = @{}        # IDMP -> material row of the ERP
+    $needed = @{}    # IDMP the other targets use
+    $ofs = @{}       # IDOFabrication -> OF number sent
+
+    foreach ($r in (Invoke-Query 'SELECT IDFournisseur, Code, Fournisseur, Email, Tel FROM Fournisseur').Rows) {
+        if ((Text $r.Fournisseur) -eq '') { continue }
+        [void]$rows.suppliers.Add([ordered]@{ code = (Text $r.Code); name = (Text $r.Fournisseur); email = (Text $r.Email); phone = (Text $r.Tel) })
+    }
+    foreach ($r in (Invoke-Query 'SELECT IDClient, Code, Client, Email, Tel FROM Client').Rows) {
+        if ((Text $r.Client) -eq '') { continue }
+        $code = Text $r.Code; if ($code -eq '') { $code = 'CL' + $r.IDClient }
+        [void]$rows.clients.Add([ordered]@{ code = $code; name = (Text $r.Client); email = (Text $r.Email); phone = (Text $r.Tel) })
+    }
+    $clientCodes = @{}
+    foreach ($r in (Invoke-Query 'SELECT IDClient, Code FROM Client').Rows) { $code = Text $r.Code; if ($code -eq '') { $code = 'CL' + $r.IDClient }; $clientCodes[[string]$r.IDClient] = $code }
+
+    foreach ($r in (Invoke-Query "SELECT p.IDMP, p.CodeMP, p.Description, p.Unite, p.IDMPFamille, p.Dimensions, p.Valeur, f.Famille, s.Code AS supplier FROM MP p LEFT JOIN MP_Famille f ON f.IDMPFamille = p.IDMPFamille LEFT JOIN Fournisseur s ON s.IDFournisseur = p.IDFournisseurDFT WHERE p.IDMPFamille IN ($Families) ORDER BY p.IDMP").Rows) {
+        $mp[[string]$r.IDMP] = $r
+    }
+    $materialRef = { param($id) if ($mp.ContainsKey([string]$id)) { $needed[[string]$id] = $true; return (Reference 'materials' $id (Text $mp[[string]$id].CodeMP) 'MP-') } return $null }
+
+    # OFs started (or created) since the date chosen, and the articles they make.
+    $ofRows = Invoke-Query "SELECT o.IDOFabrication, o.OFAbrication, o.IDArticle, o.Quantite, o.IDClient, o.DtDebut, o.DtFin FROM OFabrication o WHERE o.DtDebut >= $SinceSql OR o.DateCreation >= $SinceSql OR o.SaisiLe >= $SinceSql ORDER BY o.IDOFabrication"
+    $articleIds = @{}
+    foreach ($r in $ofRows.Rows) { $articleIds[[string]$r.IDArticle] = $true }
+    $articleRef = @{}
+    if ($articleIds.Count -gt 0) {
+        $articles = Invoke-Query ("SELECT a.IDArticle, a.Code, a.Article, a.IDClient, f.Famille FROM Article a LEFT JOIN ArFamille f ON f.IDArFamille = a.IDArFamille WHERE a.IDArticle IN (" + (($articleIds.Keys | Sort-Object { [int]$_ }) -join ', ') + ') ORDER BY a.IDArticle')
+        $bom = @{}   # IDArticle -> (IDMP -> quantity per piece)
+        foreach ($n in (Invoke-Query ("SELECT IDArticle, IDMP, Qtte FROM Nomenclature WHERE Qtte > 0 AND IDArticle IN (" + (($articleIds.Keys | Sort-Object { [int]$_ }) -join ', ') + ')')).Rows) {
+            $article = [string]$n.IDArticle; $material = [string]$n.IDMP
+            if (-not $bom.ContainsKey($article)) { $bom[$article] = [ordered]@{} }
+            # The same material twice on a bill of materials: one line, the quantities added.
+            if ($bom[$article].Contains($material)) { $bom[$article][$material] += [double]$n.Qtte } else { $bom[$article][$material] = [double]$n.Qtte }
+        }
+        foreach ($a in $articles.Rows) {
+            $ref = Reference 'articles' $a.IDArticle (Text $a.Code) 'ART-'
+            $articleRef[[string]$a.IDArticle] = $ref
+            $client = ''; if ($clientCodes.ContainsKey([string]$a.IDClient)) { $client = $clientCodes[[string]$a.IDClient] }
+            $sent = 0
+            if ($bom.ContainsKey([string]$a.IDArticle)) {
+                $lines = $bom[[string]$a.IDArticle]
+                foreach ($id in @($lines.Keys)) {
+                    $material = & $materialRef $id
+                    if ($null -eq $material) { continue }
+                    [void]$rows.articles.Add([ordered]@{ reference = $ref; name = (Text $a.Article); family = (Text $a.Famille); client = $client; material = $material; quantity_per_piece = (Text $lines[$id]) })
+                    $sent++
+                }
+            }
+            if ($sent -eq 0) { [void]$rows.articles.Add([ordered]@{ reference = $ref; name = (Text $a.Article); family = (Text $a.Famille); client = $client; material = ''; quantity_per_piece = '' }) }
+        }
+    }
+    foreach ($r in $ofRows.Rows) {
+        if (-not $articleRef.ContainsKey([string]$r.IDArticle)) { continue }
+        $number = Reference 'manufacturing_orders' $r.IDOFabrication (Text $r.OFAbrication) 'OF-'
+        $ofs[[string]$r.IDOFabrication] = $number
+        $client = ''; if ($clientCodes.ContainsKey([string]$r.IDClient)) { $client = $clientCodes[[string]$r.IDClient] }
+        $planned = [int][math]::Round([double]$r.Quantite); if ($planned -lt 1) { $planned = 1 }
+        $start = Day $r.DtDebut -Planned; $end = Day $r.DtFin -Planned
+        # An end before the start is a date not kept up in the ERP.
+        if ($start -ne '' -and $end -ne '' -and $end -lt $start) { $end = '' }
+        [void]$rows.manufacturing_orders.Add([ordered]@{ order_number = $number; article = $articleRef[[string]$r.IDArticle]; quantity_planned = [string]$planned; client = $client
+            started_on = $start; finished_on = $end })
+    }
+
+    # Consumption of an OF: what left for it (trims, rolls) less what came back.
+    if ($ofs.Count -gt 0) {
+        $consumed = @{}
+        foreach ($m in (Invoke-Query "SELECT IDOFabrication, IDMP, TYPE, Qtte, DATE FROM MvtStock WHERE TYPE IN (6, 7, 14, 15, 17) AND IDOFabrication > 0 AND DATE >= $SinceSql").Rows) {
+            if (-not $ofs.ContainsKey([string]$m.IDOFabrication)) { continue }
+            $key = "$($m.IDOFabrication)|$($m.IDMP)"
+            $q = [double]$m.Qtte; if (@(14, 15, 17) -contains [int]$m.TYPE) { $q = -$q }
+            if (-not $consumed.ContainsKey($key)) { $consumed[$key] = @{ qty = 0.0; last = [DateTime]::MinValue } }
+            $consumed[$key].qty += $q
+            if ($m.DATE -is [DateTime] -and $m.DATE -gt $consumed[$key].last) { $consumed[$key].last = $m.DATE }
+        }
+        foreach ($key in $consumed.Keys) {
+            $parts = $key.Split('|')
+            if ($consumed[$key].qty -le 0) { continue }
+            $material = & $materialRef $parts[1]
+            if ($null -eq $material) { continue }
+            [void]$rows.consumptions.Add([ordered]@{ manufacturing_order = $ofs[$parts[0]]; material = $material; consumed_quantity = (Text $consumed[$key].qty); consumed_on = (Day $consumed[$key].last) })
+        }
+    }
+
+    # Received lots: what came in under each lot of the ERP, at the price of its purchase order line.
+    $currencies = @{}
+    foreach ($r in (Invoke-Query 'SELECT IDTauxChange, IDDevise FROM TauxChange').Rows) {
+        $code = $Settings.currencies.([string]$r.IDDevise); if ($code) { $currencies[[string]$r.IDTauxChange] = $code }
+    }
+    # A lot of the ERP is named after its purchase order: the order gives the supplier, and the price of its line.
+    $orders = @{}
+    foreach ($r in (Invoke-Query 'SELECT c.numCMdAchat, s.Code AS supplier FROM CmdAchat c LEFT JOIN Fournisseur s ON s.IDFournisseur = c.IDFournisseur').Rows) { $orders[(Text $r.numCMdAchat)] = (Text $r.supplier) }
+    $orderPrices = @{}
+    $invoicePrices = @{}   # IDMP -> invoiced prices, oldest first
+    if ($Settings.send_prices) {
+        foreach ($r in (Invoke-Query 'SELECT c.numCMdAchat, l.IDMP, l.Prix, c.IDTauxChange FROM LigneCmdAchat l JOIN CmdAchat c ON c.IDCmd_Achat = l.IDCmd_Achat WHERE l.Prix > 0').Rows) {
+            $orderPrices["$(Text $r.numCMdAchat)|$($r.IDMP)"] = @{ price = [double]$r.Prix; rate = [string]$r.IDTauxChange }
+        }
+        foreach ($r in (Invoke-Query 'SELECT l.IDMP, l.Prix, a.DATE, a.IDTauxChange FROM LigneAchat l JOIN Achat a ON a.IDAchat = l.IDAchat WHERE l.Prix > 0 AND l.IDMP > 0 ORDER BY a.DATE').Rows) {
+            $id = [string]$r.IDMP
+            if (-not $invoicePrices.ContainsKey($id)) { $invoicePrices[$id] = New-Object Collections.ArrayList }
+            [void]$invoicePrices[$id].Add(@{ price = [double]$r.Prix; rate = [string]$r.IDTauxChange; on = $r.DATE })
+        }
+    }
+    # The last price each supplier gave for a material (in the supplier's currency), and the value of the material sheet.
+    $supplierPrices = @{}
+    if ($Settings.send_prices) {
+        $supplierRates = @{}
+        foreach ($r in (Invoke-Query 'SELECT IDFournisseur, Code, IDDevise FROM Fournisseur').Rows) { $supplierRates[[string]$r.IDFournisseur] = @{ code = (Text $r.Code); devise = [string]$r.IDDevise } }
+        foreach ($r in (Invoke-Query 'SELECT IDMP, IDFournisseur, DernierPrix FROM FournisseurMP WHERE DernierPrix > 0').Rows) {
+            $sup = $supplierRates[[string]$r.IDFournisseur]; if ($null -eq $sup) { continue }
+            $supplierPrices["$($sup.code)|$($r.IDMP)"] = @{ price = [double]$r.DernierPrix; devise = $sup.devise }
+            if (-not $supplierPrices.ContainsKey("*|$($r.IDMP)")) { $supplierPrices["*|$($r.IDMP)"] = $supplierPrices["$($sup.code)|$($r.IDMP)"] }
+        }
+    }
+    # The price of a lot: its order line; else the last invoice of the material up to its reception, else its last invoice;
+    # else the last price of its supplier (or of any supplier); else the value of the material sheet.
+    $priceOf = {
+        param($number, $mpId, $receivedOn, $supplier)
+        $p = $orderPrices["$number|$mpId"]
+        if ($null -ne $p) { return $p }
+        $list = $invoicePrices[[string]$mpId]
+        if ($null -ne $list) {
+            $best = $null
+            foreach ($i in $list) { if ($i.on -is [DateTime] -and $receivedOn -is [DateTime] -and $i.on -gt $receivedOn) { break }; $best = $i }
+            if ($null -eq $best) { $best = $list[$list.Count - 1] }
+            return $best
+        }
+        $s = $supplierPrices["$supplier|$mpId"]; if ($null -eq $s) { $s = $supplierPrices["*|$mpId"] }
+        if ($null -ne $s) { return @{ price = $s.price; currency = [string]$Settings.currencies.($s.devise) } }
+        $value = [double]0; if ($mp.ContainsKey([string]$mpId) -and $mp[[string]$mpId].Valeur -isnot [DBNull]) { $value = [double]$mp[[string]$mpId].Valeur }
+        if ($value -gt 0) { return @{ price = $value; currency = '' } }
+        return $null
+    }
+    $received = @{}
+    foreach ($m in (Invoke-Query "SELECT m.IDMP, m.Qtte, m.DATE, l.IDMP_Lot, l.NumLot, s.Code AS supplier FROM MvtStock m LEFT JOIN MP_Lot l ON l.IDMP_Lot = m.IDMP_Lot LEFT JOIN Fournisseur s ON s.IDFournisseur = l.IDFournisseur WHERE m.TYPE = 1 AND m.IDMP_Lot > 0 AND m.DATE >= $SinceSql").Rows) {
+        if (-not $mp.ContainsKey([string]$m.IDMP)) { continue }
+        $key = "$($m.IDMP)|$($m.IDMP_Lot)"
+        if (-not $received.ContainsKey($key)) { $received[$key] = @{ row = $m; qty = 0.0; first = $m.DATE } }
+        $received[$key].qty += [double]$m.Qtte
+        if ($m.DATE -is [DateTime] -and $m.DATE -lt $received[$key].first) { $received[$key].first = $m.DATE }
+    }
+    foreach ($entry in $received.Values) {
+        $m = $entry.row
+        $material = & $materialRef $m.IDMP
+        $batch = Text $m.NumLot; if ($batch -eq '') { $batch = 'LOT-' + $m.IDMP_Lot }
+        $supplier = Text $m.supplier; if ($supplier -eq '' -and $orders.ContainsKey((Text $m.NumLot))) { $supplier = $orders[(Text $m.NumLot)] }
+        $price = ''; $currency = ''
+        $p = $null; if ($Settings.send_prices) { $p = & $priceOf (Text $m.NumLot) $m.IDMP $entry.first $supplier }
+        if ($null -ne $p) {
+            $price = Text $p.price
+            if ($p.ContainsKey('currency') -and $p.currency) { $currency = $p.currency }
+            elseif ($p.ContainsKey('rate') -and $currencies.ContainsKey($p.rate)) { $currency = $currencies[$p.rate] }
+            elseif ($Settings.default_currency) { $currency = [string]$Settings.default_currency }
+            else { $price = '' }
+        }
+        [void]$rows.received_lots.Add([ordered]@{ material = $material; batch_number = $batch; supplier = $supplier; received_on = (Day $entry.first)
+            batch_quantity = (Text $entry.qty); unit_price = $price; currency = $currency; external_reference = ('HF-LOT-' + $m.IDMP_Lot) })
+    }
+
+    # Offcuts put in the waste store: one lot each, its fabric and how much of it, not weighed yet.
+    $w = $Settings.waste
+    $stores = (@($w.stores) | ForEach-Object { [int]$_ }) -join ', '
+    $types = (@($w.movement_types) | ForEach-Object { [int]$_ }) -join ', '
+    foreach ($m in (Invoke-Query "SELECT m.IDMvtStock, m.IDMP, m.Qtte, m.DATE, c.NumConteneur, c.IDOFabrication, l.NumLot FROM MvtStock m LEFT JOIN MP_Conteneur c ON c.IDMP_Conteneur = m.IDMP_Conteneur LEFT JOIN MP_Lot l ON l.IDMP_Lot = c.IDMP_Lot WHERE m.TYPE IN ($types) AND m.IDMagasin IN ($stores) AND m.DATE >= $SinceSql ORDER BY m.IDMvtStock").Rows) {
+        if ([double]$m.Qtte -le 0) { continue }
+        $material = & $materialRef $m.IDMP
+        $unit = ''; if ($null -ne $material) { $unit = Unit (Text $mp[[string]$m.IDMP].Unite) ([int]$mp[[string]$m.IDMP].IDMPFamille) }
+        $of = ''; if ($ofs.ContainsKey([string]$m.IDOFabrication)) { $of = $ofs[[string]$m.IDOFabrication] }
+        $note = (('Coupon ERP, rouleau ' + (Text $m.NumConteneur) + ', lot ' + (Text $m.NumLot)).Trim(', '))
+        [void]$rows.waste_lots.Add([ordered]@{ site = [string]$w.site; zone = [string]$w.zone; waste_type = [string]$w.waste_type; material = $(if ($null -eq $material) { '' } else { $material })
+            material_quantity = $(if ($null -eq $material) { '' } else { Text $m.Qtte }); material_unit = $unit; generated_at = (Day $m.DATE); manufacturing_order = $of
+            notes = $note; external_reference = ('HF-MVT-' + $m.IDMvtStock) })
+    }
+
+    # The materials: those the rest uses, or every one of the families chosen.
+    foreach ($id in $mp.Keys | Sort-Object { [int]$_ }) {
+        if ($Settings.materials_scope -ne 'all' -and -not $needed.ContainsKey($id)) { continue }
+        $r = $mp[$id]
+        $family = [int]$r.IDMPFamille
+        $nature = ''; if ($Settings.natures.([string]$family)) { $nature = [string]$Settings.natures.([string]$family) }
+        $wasteType = ''; if ($family -eq [int]$Settings.fabric_family) { $wasteType = [string]$w.waste_type }
+        $name = Text $r.Description; if ($name -eq '') { $name = Text $r.CodeMP }
+        # The width of a fabric, when its sheet gives one ("137CM", "140/145": the first figure).
+        $width = ''
+        if ($family -eq [int]$Settings.fabric_family -and (Text $r.Dimensions) -match '^\s*(\d{2,3}(?:[.,]\d+)?)') { $width = $Matches[1].Replace(',', '.') }
+        [void]$rows.materials.Add([ordered]@{ reference = (Reference 'materials' $id (Text $r.CodeMP) 'MP-'); name = $name; category = (Text $r.Famille); nature = $nature
+            unit = (Unit (Text $r.Unite) $family); supplier = (Text $r.supplier); waste_type = $wasteType; width_cm = $width })
+    }
+    return $rows
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# What is sent
+
+function Fingerprint($Row) {
+    $sha = [Security.Cryptography.SHA1]::Create()
+    $bytes = [Text.Encoding]::UTF8.GetBytes((@($Row.Values) -join [char]31))
+    return [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '').Substring(0, 20)
+}
+
+function KeyOf([string]$Target, $Row) { return (@($Keys[$Target] | ForEach-Object { $Row[$_] }) -join '|') }
+
+function Write-Csv([string]$Path, [string]$Target, $Rows) {
+    $quote = { param($v) '"' + ([string]$v).Replace('"', '""') + '"' }
+    $lines = New-Object Collections.Generic.List[string]
+    $lines.Add((@($Fields[$Target] | ForEach-Object { & $quote $_ }) -join ','))
+    foreach ($row in $Rows) { $lines.Add((@($Fields[$Target] | ForEach-Object { & $quote $row[$_] }) -join ',')) }
+    [IO.File]::WriteAllLines($Path, $lines, (New-Object Text.UTF8Encoding $true))
+}
+
+function Send-File([string]$Target, [string]$Path, [bool]$Check) {
+    Add-Type -AssemblyName System.Net.Http
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $client = New-Object Net.Http.HttpClient
+    $client.Timeout = [TimeSpan]::FromMinutes(15)
+    $client.DefaultRequestHeaders.Authorization = New-Object Net.Http.Headers.AuthenticationHeaderValue('Bearer', $script:ApiKey)
+    $client.DefaultRequestHeaders.Accept.Add((New-Object Net.Http.Headers.MediaTypeWithQualityHeaderValue 'application/json'))
+    try {
+        $form = New-Object Net.Http.MultipartFormDataContent
+        $form.Add((New-Object Net.Http.StringContent $Target), 'target')
+        $form.Add((New-Object Net.Http.StringContent $(if ($Check) { '1' } else { '0' })), 'dry_run')
+        for ($i = 0; $i -lt $Fields[$Target].Count; $i++) { $form.Add((New-Object Net.Http.StringContent ([string]$i)), "mapping[$($Fields[$Target][$i])]") }
+        $file = New-Object Net.Http.ByteArrayContent -ArgumentList (, [IO.File]::ReadAllBytes($Path))
+        $file.Headers.ContentType = [Net.Http.Headers.MediaTypeHeaderValue]::Parse('text/csv')
+        $form.Add($file, 'file', "$Target.csv")
+        $response = $client.PostAsync(([string]$Settings.divawaste.url).TrimEnd('/') + '/api/v1/production/imports/run', $form).Result
+        $body = $response.Content.ReadAsStringAsync().Result
+        if (-not $response.IsSuccessStatusCode) {
+            $detail = $body; if ($detail.Length -gt 600) { $detail = $detail.Substring(0, 600) }
+            throw "DivaWaste answered $([int]$response.StatusCode) for $Target : $detail"
+        }
+        return ($body | ConvertFrom-Json).data
+    } finally { $client.Dispose() }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The run
+
+$started = Get-Date
+$selected = $Targets
+if ($Only) { $selected = @($Targets | Where-Object { ($Only -join ',').Split(',') -contains $_ }) }
+if (-not $Settings.send_prices) { $Fields.received_lots = @('material', 'batch_number', 'supplier', 'received_on', 'batch_quantity', 'external_reference') }
+$mode = 'send'; if ($Export) { $mode = 'export' } elseif ($DryRun) { $mode = 'check' }
+Write-Log "Run ($mode) of $($selected -join ', ') from $($h.server):$($h.port)/$($h.database), since $($Settings.since)"
+
+try {
+    $Connection.Open()
+    $all = Read-Erp
+} finally { $Connection.Close() }
+Write-Log ('Read from the ERP: ' + (($Targets | ForEach-Object { "$_ $($all[$_].Count)" }) -join ', '))
+
+if (-not $Export) { $script:ApiKey = Get-ApiKey }
+$ExportDir = Join-Path $Base 'export'
+if ($Export) { New-Item -ItemType Directory -Force $ExportDir | Out-Null }
+$chunk = [int]$Settings.chunk_rows; if ($chunk -lt 100) { $chunk = 2000 }
+$failed = $false
+
+foreach ($target in $selected) {
+    $sent = Read-State $target
+    $changed = New-Object Collections.ArrayList
+    foreach ($row in $all[$target]) {
+        if ($Full -or $Export -or $sent[(KeyOf $target $row)] -ne (Fingerprint $row)) { [void]$changed.Add($row) }
+    }
+    if ($changed.Count -eq 0) { Write-Log "$target : nothing changed"; continue }
+    if ($Export) {
+        $path = Join-Path $ExportDir "$target.csv"
+        Write-Csv $path $target $changed
+        Write-Log "$target : $($changed.Count) line(s) written to $path"
+        continue
+    }
+    $totals = @{ created = 0; updated = 0; unchanged = 0; errors = 0 }
+    for ($start = 0; $start -lt $changed.Count; $start += $chunk) {
+        $part = @($changed[$start..([math]::Min($start + $chunk, $changed.Count) - 1)])
+        $path = Join-Path $env:TEMP ("divawaste-$target-" + [guid]::NewGuid().ToString('N') + '.csv')
+        Write-Csv $path $target $part
+        try {
+            $result = Send-File $target $path $DryRun.IsPresent
+        } catch {
+            Write-Log $_.Exception.Message 'ERROR'
+            $failed = $true
+            break
+        } finally { Remove-Item $path -ErrorAction SilentlyContinue }
+        $bad = @{}
+        foreach ($e in @($result.errors)) {
+            if ($null -eq $e) { continue }
+            $row = $part[[int]$e.line - 2]
+            $bad[[int]$e.line - 2] = $true
+            $totals.errors++
+            Write-Log ("$target line " + (KeyOf $target $row) + ' : ' + $e.message) 'WARN'
+        }
+        foreach ($k in 'created', 'updated', 'unchanged') { $totals[$k] += [int]$result.$k }
+        if (-not $DryRun) {
+            # Kept as sent only when DivaWaste took it: a refused line goes again next time.
+            for ($i = 0; $i -lt $part.Count; $i++) { if (-not $bad.ContainsKey($i)) { $sent[(KeyOf $target $part[$i])] = (Fingerprint $part[$i]) } }
+            Save-State $target $sent
+        }
+    }
+    Write-Log ("$target : $($changed.Count) line(s) " + $(if ($DryRun) { 'checked' } else { 'sent' }) + " - created $($totals.created), updated $($totals.updated), unchanged $($totals.unchanged), refused $($totals.errors)")
+}
+if (-not $DryRun -and -not $Export) { Save-State 'references' $References }
+Write-Log ('Done in ' + [int]((Get-Date) - $started).TotalSeconds + ' s' + $(if ($failed) { ', with errors' } else { '' }))
+if ($failed) { exit 1 }
