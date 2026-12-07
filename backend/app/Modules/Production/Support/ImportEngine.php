@@ -81,7 +81,9 @@ final class ImportEngine
         // Waste lots, for any company (not only production): the site and the waste are enough, the rest is optional.
         'waste_lots' => ['site' => ['text', true], 'zone' => ['text', false], 'waste_type' => ['text', true], 'net_weight_kg' => ['decimal', false], 'weight_estimated' => ['text', false],
             'quantity' => ['decimal', false], 'unit' => ['text', false], 'packaging' => ['text', false], 'package_count' => ['integer', false], 'generated_at' => ['date', false],
-            'manufacturing_order' => ['text', false], 'step' => ['text', false], 'notes' => ['text', false], 'external_reference' => ['text', false]],
+            'manufacturing_order' => ['text', false], 'step' => ['text', false], 'notes' => ['text', false], 'external_reference' => ['text', false],
+            // The raw material the waste is, and how much of it in its unit (2.4 m of a fabric): its cost and its origin.
+            'material' => ['text', false], 'material_quantity' => ['decimal', false], 'material_unit' => ['text', false]],
     ];
 
     /** Targets anyone who creates lots may import; the others belong to who manages production. */
@@ -100,6 +102,7 @@ final class ImportEngine
     public const EXAMPLES = [
         'nature' => 'Tissu', 'unit_weight_kg' => '0,45', 'reference' => 'DEN-12OZ', 'batch_number' => 'R-2026-0412', 'supplier' => 'Tissages du Nord', 'supplier_batch_reference' => 'TN-88541', 'received_on' => '12/03/2026',
         'batch_quantity' => '1250,5', 'unit_price' => '8,450', 'total_amount' => '10566,725', 'delivery_cost' => '120', 'currency' => 'TND', 'delivery_note' => 'BL-4471',
+        'material_quantity' => '2,4', 'material_unit' => 'm',
         'invoice_reference' => 'FA-2026-118', 'manufacturing_order' => 'OF-2026-014', 'material' => 'DEN-12OZ', 'consumed_quantity' => '842,3', 'consumed_on' => '18/03/2026',
         'lot_number' => 'LF-2026-014-A', 'quantity' => '1200', 'produced_on' => '25/03/2026', 'status' => 'livré', 'delivered_on' => '28/03/2026', 'step' => 'Coupe', 'site' => 'NAB',
         'description' => 'Délavage en sous-traitance', 'amount' => '1850', 'category' => 'sous-traitance', 'incurred_on' => '20/03/2026', 'number' => 'FV-2026-0231', 'customer_order' => 'CMD-7781',
@@ -175,6 +178,8 @@ final class ImportEngine
         'net_weight_kg' => ['poids', 'poids kg', 'poids net', 'poids net kg', 'kg', 'masse', 'tonnage', 'weight', 'net weight', 'weight kg'],
         'weight_estimated' => ['estime', 'poids estime', 'estimation', 'estimated', 'pese'],
         'waste_lots.quantity' => ['quantite', 'qte', 'quantity', 'qty', 'nombre', 'volume'],
+        'waste_lots.material_quantity' => ['quantite matiere', 'qte matiere', 'quantite de matiere', 'material quantity', 'metrage', 'longueur'],
+        'waste_lots.material_unit' => ['unite matiere', 'unite de la matiere', 'material unit'],
         'packaging' => ['emballage', 'conditionnement', 'contenant', 'packaging', 'container'],
         'package_count' => ['nombre de colis', 'nb colis', 'colis', 'nombre d emballages', 'nb emballages', 'sacs', 'nb sacs', 'balles', 'packages', 'bags'],
         'generated_at' => ['date', 'date du lot', 'date de production', 'produit le', 'date de generation', 'date creation', 'date de creation', 'generated', 'date generated'],
@@ -233,7 +238,7 @@ final class ImportEngine
         'fourniture' => 'trim', 'fournitures' => 'trim', 'accessoire' => 'trim', 'accessoires' => 'trim', 'trim' => 'trim', 'emballage' => 'packaging', 'emballages' => 'packaging',
         'packaging' => 'packaging', 'chimique' => 'chemical', 'produitchimique' => 'chemical', 'produitschimiques' => 'chemical', 'chemical' => 'chemical', 'autre' => 'other', 'other' => 'other'];
 
-    private const UNITS = ['m' => 'm', 'metre' => 'm', 'metres' => 'm', 'meter' => 'm', 'ml' => 'm', 'kg' => 'kg', 'kilo' => 'kg', 'kilogramme' => 'kg', 'kilogram' => 'kg',
+    private const UNITS = ['m' => 'm', 'metre' => 'm', 'metres' => 'm', 'meter' => 'm', 'ml' => 'm', 'mtr' => 'm', 'mtrs' => 'm', 'kg' => 'kg', 'kilo' => 'kg', 'kilogramme' => 'kg', 'kilogram' => 'kg',
         'piece' => 'piece', 'pieces' => 'piece', 'pc' => 'piece', 'pcs' => 'piece', 'u' => 'piece', 'unite' => 'piece', 'unit' => 'piece',
         'm2' => 'm2', 'metrecarre' => 'm2', 'metrescarres' => 'm2', 'squaremeter' => 'm2', 'squaremeters' => 'm2', 'squaremetre' => 'm2', 'sqm' => 'm2',
         'ft2' => 'ft2', 'piedcarre' => 'ft2', 'piedscarres' => 'ft2', 'squarefeet' => 'ft2', 'squarefoot' => 'ft2', 'sqft' => 'ft2',
@@ -839,8 +844,15 @@ final class ImportEngine
             ->first(fn ($row) => in_array(self::normalize($v['step']), array_map(self::normalize(...), [$row->code, ...array_values((array) json_decode((string) $row->name, true))]), true))?->code
             ?? throw $unknown('step', $v['step']));
 
+        $material = $v['material'] === null ? null : $this->known(RawMaterial::class, 'reference', $v['material'], 'waste_lots.material');
+        $materialUnit = $v['material_unit'] === null ? null : (self::UNITS[self::normalize($v['material_unit'])] ?? throw new RuntimeException(__('imports.errors.unit', ['value' => $v['material_unit']])));
+        if ($material === null && ($v['material_quantity'] !== null || $materialUnit !== null)) {
+            throw new RuntimeException(__('imports.errors.material_needed'));
+        }
+
         $input = array_filter([
             'site' => $site->ulid, 'zone' => $zone->ulid, 'waste_type' => $type->ulid,
+            'raw_material' => $material?->getAttribute('ulid'), 'material_quantity' => $v['material_quantity'], 'material_unit' => $materialUnit,
             'net_weight_kg' => $weight === null ? null : (string) round((float) $weight, 3), 'weight_estimated' => $estimated,
             'quantity' => $counted ? (string) round((float) $v['quantity'], 3) : null, 'unit' => $counted ? $unit : null,
             'packaging_type' => $packaging, 'package_count' => $v['package_count'], 'generated_at' => $v['generated_at'], 'notes' => $v['notes'],

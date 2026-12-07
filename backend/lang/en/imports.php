@@ -54,6 +54,7 @@ return [
             'site' => 'Site', 'zone' => 'Zone', 'waste_type' => 'Waste type', 'net_weight_kg' => 'Weight (kg)', 'weight_estimated' => 'Estimated weight (yes / no)',
             'quantity' => 'Quantity', 'unit' => 'Unit (kg, t, l, m³, piece)', 'packaging' => 'Packaging', 'package_count' => 'Number of packages', 'generated_at' => 'Lot date',
             'manufacturing_order' => 'MO number', 'step' => 'Production step', 'notes' => 'Remarks', 'external_reference' => 'Your lot reference',
+            'material' => 'Raw material', 'material_quantity' => 'Quantity of material', 'material_unit' => 'Unit of the material (m, kg, piece)',
         ],
     ],
     'errors' => [
@@ -69,6 +70,7 @@ return [
         'unknown' => 'Unknown :what: ":value".',
         'nature' => 'Unknown nature: “:value” (expected: fabric, thread, trim, packaging, chemical or other).',
         'unit' => 'Unknown unit: ":value" (expected: m, kg or piece).',
+        'material_needed' => 'A quantity of material needs its raw material.',
         'unexpected' => 'This line could not be saved.',
         'site_rights' => 'You may not create lots on the site ":site".',
         'zone_needed' => 'The site ":site" has several zones and no storage area: give the zone.',

@@ -4,6 +4,7 @@ namespace Tests\Feature\Waste;
 
 use App\Modules\Catalog\Models\WasteType;
 use App\Modules\Identity\Models\User;
+use App\Modules\Production\Models\RawMaterial;
 use App\Modules\Sites\Models\Site;
 use App\Modules\Sites\Models\Zone;
 use App\Modules\Tenancy\Models\Company;
@@ -97,6 +98,31 @@ class LotImportTest extends TestCase
         $client()->post('/api/v1/production/imports/run', ['target' => 'waste_lots', 'file' => $file(), 'mapping' => $mapping], ['Accept' => 'application/json'])
             ->assertOk()->assertJsonPath('data.created', 0)->assertJsonPath('data.unchanged', 2);
         $this->assertSame(2, DB::table('waste_lots')->count());
+    }
+
+    public function test_an_offcut_comes_with_its_fabric_and_how_much_of_it(): void
+    {
+        $fabric = $this->tenant()->runAs($this->company, fn () => RawMaterial::query()->create(['reference' => 'MTCT0050', 'name' => 'Coton twill',
+            'unit_id' => DB::table('units')->where('code', 'm')->value('id')]));
+        $csv = implode("\n", [
+            'Site,Type de déchet,Matière première,Quantité de matière,Unité de la matière,Réf',
+            'SFX,CHUTES,MTCT0050,"1,138",MTRS,HF-MVT-418289',
+            'SFX,CHUTES,INCONNUE,1,m,HF-MVT-2',
+            'SFX,CHUTES,,2,m,HF-MVT-3',
+        ]);
+        $file = fn () => UploadedFile::fake()->createWithContent('coupons.csv', $csv);
+        $mapping = ['site' => 0, 'waste_type' => 1, 'material' => 2, 'material_quantity' => 3, 'material_unit' => 4, 'external_reference' => 5];
+
+        $result = $this->withToken($this->tokenFor($this->operator, $this->company))
+            ->post('/api/v1/production/imports/run', ['target' => 'waste_lots', 'file' => $file(), 'mapping' => $mapping], ['Accept' => 'application/json'])
+            ->assertOk()->assertJsonPath('data.created', 1)->json('data');
+
+        // 1.138 m of the fabric, not weighed yet; a material that is not known, or a quantity without its material, is refused.
+        $lot = $this->tenant()->runAs($this->company, fn () => WasteLot::query()->sole());
+        $this->assertSame([$fabric->id, '1.1380', 'm', null], [$lot->raw_material_id, (string) $lot->material_quantity,
+            DB::table('units')->where('id', $lot->material_unit_id)->value('code'), $lot->net_weight_kg]);
+        $this->assertSame([3, 4], array_column($result['errors'], 'line'));
+        $this->assertStringContainsString('INCONNUE', $result['errors'][0]['message']);
     }
 
     public function test_who_creates_no_lot_imports_none(): void

@@ -54,6 +54,7 @@ return [
             'site' => 'Site', 'zone' => 'Zone', 'waste_type' => 'Type de déchet', 'net_weight_kg' => 'Poids (kg)', 'weight_estimated' => 'Poids estimé (oui / non)',
             'quantity' => 'Quantité', 'unit' => 'Unité (kg, t, l, m³, pièce)', 'packaging' => 'Emballage', 'package_count' => 'Nombre d\'emballages', 'generated_at' => 'Date du lot',
             'manufacturing_order' => 'N° d\'OF', 'step' => 'Étape de production', 'notes' => 'Remarques', 'external_reference' => 'Votre référence du lot',
+            'material' => 'Matière première', 'material_quantity' => 'Quantité de matière', 'material_unit' => 'Unité de la matière (m, kg, pièce)',
         ],
     ],
     'errors' => [
@@ -68,6 +69,7 @@ return [
         'required' => '« :field » est vide.',
         'unknown' => ':what inconnu(e) : « :value ».',
         'unit' => 'Unité inconnue : « :value » (attendu : m, kg ou pièce).',
+        'material_needed' => 'Une quantité de matière demande sa matière première.',
         'nature' => 'Nature inconnue : « :value » (attendu : tissu, fil, fourniture, emballage, chimique ou autre).',
         'unexpected' => 'Cette ligne n\'a pas pu être enregistrée.',
         'site_rights' => 'Vous ne pouvez pas créer de lots sur le site « :site ».',
