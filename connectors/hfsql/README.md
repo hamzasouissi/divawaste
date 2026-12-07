@@ -30,26 +30,23 @@ in DivaWaste is updated, never duplicated, and an offcut already sent (its ERP m
 ## Install
 
 1. Copy this folder to the machine, for example `C:\DivaWaste\connector`.
-2. Copy `config.example.json` to `config.json` and fill it in (see below).
-3. Open PowerShell in the folder and keep the key:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\DivaWasteConnector.ps1 -SetKey
-   ```
-   It is stored encrypted for this Windows user on this machine only (`api-key.dat`).
-4. Look at what would be sent, without sending anything:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\DivaWasteConnector.ps1 -Export
-   ```
-   The files are in `export\`, one per kind of data.
-5. Send once and read the log (`logs\connector-<date>.log`):
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\DivaWasteConnector.ps1
-   ```
-   The first run sends everything since `since` and takes a while; the next ones send only what changed.
-6. Schedule it (every 30 minutes by default; asks once for the Windows password of the user):
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\Install-ScheduledTask.ps1 -EveryMinutes 30
-   ```
+2. Double-click **`Start-Connector.cmd`**. The window holds every setting:
+   - **ERP (HFSQL)**: server, port, database, user, password; *Tester la connexion ERP* says how many OFs it sees.
+   - **DivaWaste**: address and API key; *Tester et charger les sites* says whose key it is (person and company) and
+     fills the lists of sites and waste types.
+   - **Chutes**: the site, zone (empty: the storage area of the site) and waste type of the offcuts, and the ERP
+     store(s) they are put in.
+   - **Envoi**: from when, prices or not, every material or only those used, every how many minutes.
+3. **Enregistrer** writes `config.json`. The HFSQL password and the API key are kept there encrypted (Windows DPAPI):
+   only the Windows user who saved them, on this machine, can read them back.
+4. **Aperçu** writes what would be sent to `export\` (nothing is sent); **Vérifier** has DivaWaste check every line
+   without writing (the articles of materials not sent yet are reported: normal on a first check); **Envoyer
+   maintenant** sends. Every run shows, line by line, what it read, sent, and what DivaWaste refused and why.
+5. **Planifier** runs it every N minutes as this Windows user, even when nobody is signed in (it asks the Windows
+   password once); the status bar shows the last and the next run. **Arrêter** removes the schedule.
+
+Without the window: `DivaWasteConnector.ps1` takes the same `config.json` (commands below), and
+`Install-ScheduledTask.ps1` schedules it.
 
 ## config.json
 
@@ -73,7 +70,7 @@ in DivaWaste is updated, never duplicated, and an offcut already sent (its ERP m
 
 | Command | Does |
 |---|---|
-| `-SetKey` | Keeps the API key (or set the environment variable `DIVAWASTE_API_KEY`) |
+| `-SetKey` | Keeps the API key in `api-key.dat` (or enter it in the window, or set `DIVAWASTE_API_KEY`) |
 | `-Export` | Writes what would be sent to `export\`, sends nothing |
 | `-DryRun` | DivaWaste checks every line and writes nothing (a first check reports the articles of materials not sent yet: normal) |
 | `-Only materials,articles` | Only those kinds of data |

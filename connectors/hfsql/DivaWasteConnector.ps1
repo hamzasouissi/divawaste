@@ -98,18 +98,26 @@ if ($SetKey) {
     return
 }
 
+# A secret kept encrypted (DPAPI) by the window or by -SetKey: only the Windows user who kept it can read it back.
+function Unprotect([string]$Protected) {
+    $secure = ConvertTo-SecureString $Protected
+    return [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+}
+
 function Get-ApiKey {
     if ($env:DIVAWASTE_API_KEY) { return $env:DIVAWASTE_API_KEY }
-    if (-not (Test-Path $KeyFile)) { throw "No API key: run .\DivaWasteConnector.ps1 -SetKey first (or set DIVAWASTE_API_KEY)." }
-    $secure = Get-Content $KeyFile | ConvertTo-SecureString
-    return [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+    if ($Settings.divawaste.api_key_protected) { return (Unprotect ([string]$Settings.divawaste.api_key_protected)) }
+    if (-not (Test-Path $KeyFile)) { throw "No API key: enter it in the connector window (or run .\DivaWasteConnector.ps1 -SetKey)." }
+    return (Unprotect ((Get-Content $KeyFile) -join ''))
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
 # The ERP, read only
 
 $h = $Settings.hfsql
-$Connection = New-Object Data.Odbc.OdbcConnection ("DRIVER={HFSQL};Server Name=$($h.server);Server Port=$($h.port);Database=$($h.database);UID=$($h.user);PWD=$($h.password);")
+$HfsqlPassword = [string]$h.password
+if ($h.password_protected) { $HfsqlPassword = Unprotect ([string]$h.password_protected) }
+$Connection = New-Object Data.Odbc.OdbcConnection ("DRIVER={HFSQL};Server Name=$($h.server);Server Port=$($h.port);Database=$($h.database);UID=$($h.user);PWD=$HfsqlPassword;")
 
 function Invoke-Query([string]$Sql) {
     if ($Sql -notmatch '^\s*SELECT\b') { throw 'The connector only reads the ERP.' }
