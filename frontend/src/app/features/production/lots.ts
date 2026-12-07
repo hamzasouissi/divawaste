@@ -1,5 +1,4 @@
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
 import { Router, RouterLink } from '@angular/router';
 import { TranslocoDirective } from '@jsverse/transloco';
 import { Tab, TabList, TabPanel, TabPanels, Tabs } from 'primeng/tabs';
@@ -15,7 +14,7 @@ import { ListStore } from '../../ui/list-store';
 import { PageHeaderComponent, StatusComponent } from '../../ui/page';
 import { SearchComponent } from '../../ui/search';
 import { SELECT } from '../../ui/select';
-import { ProducedLot, ProducedLotStatus, ProductionLists, ReceivedLot, statusTone } from './production-data';
+import { ProducedLot, ProducedLotStatus, ReceivedLot, partyLabel, statusTone } from './production-data';
 
 /**
  * The two kinds of lot of production, side by side so they are never confused: received lots (raw material, from a
@@ -41,10 +40,7 @@ import { ProducedLot, ProducedLotStatus, ProductionLists, ReceivedLot, statusTon
             <p-tabpanel [value]="0">
               <dw-filter-bar [active]="(receivedSearch() ? 1 : 0) + (supplier() ? 1 : 0) + (priced() ? 1 : 0)" (cleared)="receivedSearch.set(''); supplier.set(''); priced.set(''); received.reload()">
                 <dw-search [placeholder]="t('production.received.search')" [query]="receivedSearch()" (queryChange)="receivedSearch.set($event); received.reload()" />
-                <dw-select [placeholder]="t('production.suppliers.one')" [value]="supplier()" (valueChange)="pick(supplier, $event, received)">
-                  <dw-option value="" [label]="t('common.all')" />
-                  @for (item of suppliers(); track item.ulid) { <dw-option [value]="item.ulid" [label]="item.name" /> }
-                </dw-select>
+                <dw-lookup path="production/suppliers" [label]="partyLabel" [placeholder]="t('production.suppliers.one')" clearable [value]="supplier() || null" (valueChange)="pick(supplier, $event ?? '', received)" />
                 @if (money) {
                   <dw-select [placeholder]="t('production.received.price')" [value]="priced()" (valueChange)="pick(priced, $event, received)">
                     <dw-option value="" [label]="t('common.all')" /><dw-option value="yes" [label]="t('production.received.withPrice')" /><dw-option value="no" [label]="t('production.received.withoutPrice')" />
@@ -66,10 +62,7 @@ import { ProducedLot, ProducedLotStatus, ProductionLists, ReceivedLot, statusTon
             <p-tabpanel [value]="1">
               <dw-filter-bar [active]="(producedSearch() ? 1 : 0) + (client() ? 1 : 0) + (status() ? 1 : 0)" (cleared)="producedSearch.set(''); client.set(''); status.set(''); produced.reload()">
                 <dw-search [placeholder]="t('production.produced.search')" [query]="producedSearch()" (queryChange)="producedSearch.set($event); produced.reload()" />
-                <dw-select [placeholder]="t('production.clients.one')" [value]="client()" (valueChange)="pick(client, $event, produced)">
-                  <dw-option value="" [label]="t('common.all')" />
-                  @for (item of clients(); track item.ulid) { <dw-option [value]="item.ulid" [label]="item.name" /> }
-                </dw-select>
+                <dw-lookup path="production/clients" [label]="partyLabel" [placeholder]="t('production.clients.one')" clearable [value]="client() || null" (valueChange)="pick(client, $event ?? '', produced)" />
                 <dw-select [placeholder]="t('fields.status')" [value]="status()" (valueChange)="pick(status, $event, produced)">
                   <dw-option value="" [label]="t('common.all')" />
                   @for (item of statuses; track item) { <dw-option [value]="item" [label]="t('production.producedStatus.' + item)" /> }
@@ -97,13 +90,11 @@ import { ProducedLot, ProducedLotStatus, ProductionLists, ReceivedLot, statusTon
 export class ProductionLotsPage {
   private readonly api = inject(Api);
   private readonly router = inject(Router);
-  private readonly lists = inject(ProductionLists);
 
   protected readonly money = inject(Session).can('production.finance.view');
   protected readonly tone = statusTone;
   protected readonly statuses: ProducedLotStatus[] = ['produced', 'delivered', 'cancelled'];
-  protected readonly suppliers = toSignal(this.lists.suppliers(), { initialValue: [] });
-  protected readonly clients = toSignal(this.lists.clients(), { initialValue: [] });
+  protected readonly partyLabel = partyLabel;
   protected readonly receivedSearch = signal('');
   protected readonly supplier = signal('');
   protected readonly priced = signal('');

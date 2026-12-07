@@ -137,6 +137,43 @@ class LotOriginTest extends TestCase
         $this->withToken($operator)->getJson('/api/v1/production/open-orders')->assertOk()->assertJsonCount(0, 'data');
     }
 
+    public function test_the_open_orders_come_a_page_at_a_time_searched_and_by_their_ids(): void
+    {
+        // Thirty more OFs: twenty on this site, ten on another one.
+        $other = $this->makeSite($this->company, 'SFX');
+        for ($i = 1; $i <= 30; $i++) {
+            $this->client()->postJson('/api/v1/production/manufacturing-orders', ['order_number' => sprintf('OF-%03d', 100 + $i), 'article' => $this->of['article']['ulid'],
+                'quantity_planned' => 10, 'status' => 'planned', 'steps' => [['step' => 'cutting', 'site' => ($i <= 20 ? $this->site : $other)->ulid]]])->assertCreated();
+        }
+
+        $page = $this->client()->getJson('/api/v1/production/open-orders?per_page=10')->assertOk()->assertJsonCount(10, 'data')->json();
+        $this->assertSame([31, 4], [$page['meta']['total'], $page['meta']['last_page']]);
+        // In progress first.
+        $this->assertSame('OF-14', $page['data'][0]['order_number']);
+        $this->client()->getJson('/api/v1/production/open-orders?per_page=50&site='.$this->site->ulid)->assertOk()->assertJsonPath('meta.total', 21);
+        $this->client()->getJson('/api/v1/production/open-orders?search=OF-12')->assertOk()->assertJsonPath('meta.total', 10);
+
+        // Asked by its id, a finished OF still comes (the one a lot already names); it is no longer offered otherwise.
+        $this->client()->putJson("/api/v1/production/manufacturing-orders/{$this->of['ulid']}", ['order_number' => 'OF-14', 'article' => $this->of['article']['ulid'],
+            'customer_order' => $this->of['customer_order']['ulid'], 'quantity_planned' => 1000, 'status' => 'completed'])->assertOk();
+        $this->client()->getJson('/api/v1/production/open-orders?search=OF-14')->assertOk()->assertJsonCount(0, 'data');
+        $this->client()->getJson('/api/v1/production/open-orders?ids[]='.strtolower($this->of['ulid']))->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.materials.0.reference', 'DEN-12OZ');
+    }
+
+    public function test_the_lists_a_choice_searches_give_the_rows_it_holds(): void
+    {
+        $this->client()->postJson('/api/v1/production/materials', ['reference' => 'BTN-01', 'name' => 'Bouton', 'unit' => 'piece'])->assertCreated();
+        $old = $this->client()->postJson('/api/v1/production/materials', ['reference' => 'OLD-01', 'name' => 'Ancien', 'unit' => 'm', 'is_active' => false])->assertCreated()->json('data');
+
+        // By unit: the fabrics a cutting can spread.
+        $this->assertSame(['DEN-12OZ'], array_column($this->client()->getJson('/api/v1/production/materials?unit=m')->assertOk()->json('data'), 'reference'));
+        // By id, an inactive one too: the choice a form already holds.
+        $this->assertSame(['OLD-01'], array_column($this->client()->getJson('/api/v1/production/materials?ids[]='.$old['ulid'])->assertOk()->json('data'), 'reference'));
+        // An order is found by its client's name.
+        $this->assertSame(['CMD-88'], array_column($this->client()->getJson('/api/v1/production/orders?search=levant')->assertOk()->json('data'), 'order_number'));
+    }
+
     private function client(): static
     {
         return $this->withToken($this->tokenFor($this->admin, $this->company));

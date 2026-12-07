@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Common\Support\Pages;
 use App\Modules\Identity\Authorization\AccessResolver;
 use App\Modules\Marketplace\Actions\ManageListings;
 use App\Modules\Marketplace\Actions\Negotiate;
@@ -68,12 +69,14 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
             'filter.site' => ['nullable', 'string', 'ulid'],
         ]);
         $filter = $input['filter'] ?? [];
-        $ids = MarketplaceListing::query()->when($siteIds !== null, fn ($query) => $query->whereIn('site_id', $siteIds))
+        $page = MarketplaceListing::query()->when($siteIds !== null, fn ($query) => $query->whereIn('site_id', $siteIds))
             ->when($filter['status'] ?? null, fn ($query, $value) => $query->whereIn('status', $value))
             ->when($filter['site'] ?? null, fn ($query, $value) => $query->whereIn('site_id', Site::query()->select('id')->where('ulid', strtoupper($value))))
-            ->orderByRaw("FIELD(status, 'published', 'draft', 'sold', 'expired', 'cancelled')")->orderByDesc('id')->limit(200)->pluck('id');
+            ->orderByRaw("FIELD(status, 'published', 'draft', 'sold', 'expired', 'cancelled')")->orderByDesc('id')
+            ->paginate(min((int) $request->integer('per_page', 25), 200), ['id']);
 
-        return ['data' => $ids->map(fn ($id) => $views->listingForSeller((int) $id, false))->values()];
+        return ['data' => collect($page->items())->map(fn ($listing) => $views->listingForSeller((int) $listing->id, false))->values(),
+            'meta' => ['current_page' => $page->currentPage(), 'per_page' => $page->perPage(), 'total' => $page->total(), 'last_page' => $page->lastPage()]];
     })->name('marketplace.listings.index');
 
     // A draft: lots of one site and one waste type, still in stock and free. Published separately.
@@ -144,7 +147,7 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
         }
         $filter['mine'] = filter_var($filter['mine'] ?? false, FILTER_VALIDATE_BOOLEAN);
 
-        return ['data' => $views->catalog($context->companyId(), $filter)];
+        return Pages::of(collect($views->catalog($context->companyId(), $filter))->values(), $request);
     })->name('marketplace.catalog.index');
 
     Route::get('marketplace/catalog/{listing}', function (Request $request, string $listing, TenantContext $context, MarketplaceViews $views) use ($provider, $expire) {

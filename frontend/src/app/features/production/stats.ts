@@ -14,6 +14,7 @@ import { DIALOG_PARTS, Dialogs, dialogData } from '../../ui/dialog';
 import { IconComponent } from '../../ui/icon';
 import { KpiComponent, PageHeaderComponent, StatusComponent } from '../../ui/page';
 import { Period, PeriodFilterComponent, presetPeriod } from '../../ui/period';
+import { MoreRows, MoreRowsComponent } from '../../ui/more-rows';
 import { StateComponent } from '../../ui/state';
 import { HelpComponent } from '../../ui/help';
 import { ProducedPiecesComponent } from '../reports/produced-pieces';
@@ -54,13 +55,13 @@ interface LotsDialogData {
 
 /** The lots behind a figure: from a manufacturing order or a raw material down to each lot and what became of it. */
 @Component({
-  imports: [TranslocoDirective, RouterLink, ButtonDirective, StatusComponent, StateComponent, DatePipe, KgPipe, ...DIALOG_PARTS],
+  imports: [TranslocoDirective, RouterLink, ButtonDirective, StatusComponent, StateComponent, DatePipe, KgPipe, MoreRowsComponent, ...DIALOG_PARTS],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <ng-container *transloco="let t">
       <dw-dialog-title>{{ data.title }}</dw-dialog-title>
       <div class="dw-dialog-body">
-        <dw-state [loading]="loading()" [error]="error()" [empty]="rows().length === 0" [emptyTitle]="t('common.noResult')">
+        <dw-state [loading]="list.loading() && rows().length === 0" [error]="rows().length === 0 ? list.error() : null" [empty]="rows().length === 0" [emptyTitle]="t('common.noResult')" (retry)="list.reset()">
           <table class="dw-table">
             <thead><tr><th>{{ t('lots.number') }}</th><th>{{ t('lots.generatedAt') }}</th><th>{{ t('fields.wasteType') }}</th><th>{{ t('production.of.step') }}</th><th class="dw-num">{{ t('fields.weight') }}</th><th>{{ t('fields.status') }}</th></tr></thead>
             <tbody>
@@ -73,6 +74,7 @@ interface LotsDialogData {
               }
             </tbody>
           </table>
+          <dw-more-rows [list]="list" />
         </dw-state>
       </div>
       <div class="dw-dialog-foot"><button pButton type="button" severity="secondary" outlined dwDialogClose>{{ t('common.close') }}</button></div>
@@ -83,21 +85,12 @@ interface LotsDialogData {
 export class OriginLotsDialog {
   protected readonly data = dialogData<LotsDialogData>();
   private readonly localized = new LocalizedPipe();
-  protected readonly rows = signal<Lot[]>([]);
-  protected readonly loading = signal(true);
-  protected readonly error = signal<unknown>(null);
+  private readonly api = inject(Api);
+  protected readonly list = new MoreRows<Lot>((page) => this.api.list<Lot>('lots', { filter: { ...this.data.filter, from: this.data.period.from, to: this.data.period.to }, per_page: 100, page, sort: '-generated_at' }));
+  protected readonly rows = this.list.rows;
 
   constructor() {
-    inject(Api).list<Lot>('lots', { filter: { ...this.data.filter, from: this.data.period.from, to: this.data.period.to }, per_page: 100, sort: '-generated_at' }).subscribe({
-      next: (page) => {
-        this.rows.set(page.data);
-        this.loading.set(false);
-      },
-      error: (error: unknown) => {
-        this.error.set(error);
-        this.loading.set(false);
-      },
-    });
+    this.list.reset();
   }
 
   protected pick(name: Localized | undefined): string {

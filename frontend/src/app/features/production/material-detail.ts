@@ -1,5 +1,4 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { TranslocoDirective } from '@jsverse/transloco';
@@ -19,10 +18,11 @@ import { FIELD } from '../../ui/field';
 import { IconComponent } from '../../ui/icon';
 import { KpiComponent, PageHeaderComponent, StatusComponent } from '../../ui/page';
 import { SELECT } from '../../ui/select';
+import { PagerComponent } from '../../ui/pager';
 import { StateComponent } from '../../ui/state';
 import { COLOR } from '../../ui/swatch';
 import { MaterialDialog } from './materials';
-import { AMOUNT, DECIMAL, KIND_ICON, MaterialBatch, ProductionLists, RawMaterial, WasteLine, blankToNull, decimal, describeWaste, statusTone } from './production-data';
+import { AMOUNT, DECIMAL, KIND_ICON, MaterialBatch, RawMaterial, partyLabel, WasteLine, blankToNull, decimal, describeWaste, statusTone } from './production-data';
 
 export interface ReceivedLotDialogData {
   material: Pick<RawMaterial, 'ulid' | 'reference' | 'name' | 'unit' | 'supplier'>;
@@ -45,10 +45,7 @@ export interface ReceivedLotDialogData {
             <dw-field [label]="t('production.received.number')"><input pInputText formControlName="batch_number" maxlength="60" required /></dw-field>
             <dw-field [label]="t('production.received.receivedOn')"><dw-date formControlName="received_on" /></dw-field>
             <dw-field [label]="t('production.received.supplier')">
-              <dw-select formControlName="supplier">
-                <dw-option value="" label="—" />
-                @for (supplier of suppliers(); track supplier.ulid) { <dw-option [value]="supplier.ulid" [label]="supplier.name" /> }
-              </dw-select>
+              <dw-lookup formControlName="supplier" path="production/suppliers" [label]="partyLabel" placeholder="—" clearable />
               <small dwHint>{{ t('production.received.supplierHint') }}</small>
             </dw-field>
             <dw-field [label]="t('production.received.supplierReference')"><input pInputText formControlName="supplier_batch_reference" maxlength="80" /></dw-field>
@@ -91,7 +88,7 @@ export class ReceivedLotDialog {
 
   protected readonly money = this.session.can('production.finance.view');
   protected readonly currency = this.session.company()?.currency_code ?? '';
-  protected readonly suppliers = toSignal(inject(ProductionLists).suppliers(), { initialValue: [] });
+  protected readonly partyLabel = partyLabel;
   protected readonly busy = signal(false);
   private readonly batch = this.data.batch;
   protected readonly form = inject(FormBuilder).nonNullable.group({
@@ -146,7 +143,7 @@ export class ReceivedLotDialog {
 @Component({
   imports: [
     RouterLink, TranslocoDirective, PageHeaderComponent, StatusComponent, StateComponent, KpiComponent, ButtonDirective, IconComponent, DatePipe, NumberPipe, MoneyPipe, KgPipe, CodePipe, ...COLOR,
-    Tabs, TabList, Tab, TabPanels, TabPanel,
+    Tabs, TabList, Tab, TabPanels, TabPanel, PagerComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -224,7 +221,7 @@ export class ReceivedLotDialog {
                           <th>{{ t('production.received.documents') }}</th><th></th>
                         </tr></thead>
                         <tbody>
-                          @for (lot of m.batches; track lot.ulid) {
+                          @for (lot of m.batches.slice(lotPage() * 25, lotPage() * 25 + 25); track lot.ulid) {
                             <tr>
                               <td><strong class="dw-mono">{{ lot.batch_number }}</strong>@if (lot.supplier_batch_reference) { <div class="dw-faint dw-mono">{{ lot.supplier_batch_reference }}</div> }</td>
                               <td>{{ lot.supplier?.name ?? '—' }}</td>
@@ -243,6 +240,7 @@ export class ReceivedLotDialog {
                         </tbody>
                       </table>
                     </div>
+                    <dw-pager [total]="m.batches.length" [(page)]="lotPage" />
                   }
                 </p-tabpanel>
 
@@ -256,7 +254,7 @@ export class ReceivedLotDialog {
                         <thead><tr><th>{{ t('fields.date') }}</th><th>{{ t('production.of.one') }}</th><th>{{ t('production.articles.one') }}</th><th>{{ t('production.received.one') }}</th>
                           <th class="num">{{ t('fields.quantity') }}</th>@if (money) { <th class="num">{{ t('production.cost') }}</th> }</tr></thead>
                         <tbody>
-                          @for (line of m.consumptions; track $index) {
+                          @for (line of (m.consumptions ?? []).slice(historyPage() * 25, historyPage() * 25 + 25); track $index) {
                             <tr>
                               <td>{{ line.date | dwDate }}</td>
                               <td><a class="dw-mono" [routerLink]="['/production/manufacturing-orders', line.of]">{{ line.order_number }}</a> <dw-status kind="accreditation" [value]="tone(line.status)" [label]="t('production.ofStatus.' + line.status)" /></td>
@@ -269,6 +267,7 @@ export class ReceivedLotDialog {
                         </tbody>
                       </table>
                     </div>
+                    <dw-pager [total]="(m.consumptions ?? []).length" [(page)]="historyPage" />
                   }
                 </p-tabpanel>
 
@@ -334,6 +333,9 @@ export class MaterialDetailPage {
     return this.session.canEditProduction();
   }
   protected readonly money = this.session.can('production.finance.view');
+  /** The page shown of its received lots and of its history, 25 rows each. */
+  protected readonly lotPage = signal(0);
+  protected readonly historyPage = signal(0);
   protected readonly currency = this.session.company()?.currency_code ?? null;
   protected readonly tone = statusTone;
   protected readonly material = signal<RawMaterial | null>(null);

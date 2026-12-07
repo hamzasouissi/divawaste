@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { Validators } from '@angular/forms';
-import { Observable, map } from 'rxjs';
+import { Observable, map, of } from 'rxjs';
 
 import { Api } from '../../core/api/api';
 import { Localized } from '../../core/api/models';
@@ -381,22 +381,22 @@ export const decimal = (value: string | number | null): string | null => (value 
 /** An empty field is "not given", not an empty text. */
 export const blankToNull = <T extends Record<string, unknown>>(value: T): T => Object.fromEntries(Object.entries(value).map(([key, item]) => [key, item === '' ? null : item])) as T;
 
-/** The lists the production forms choose from, read when a form opens so they are never stale. */
+/** How a choice names a row (`dw-lookup`): what an operator recognises it by. */
+export const partyLabel = (party: { name: string }): string => party.name;
+export const materialLabel = (material: { reference: string; name: string }): string => material.reference + (material.name && material.name !== material.reference ? ' — ' + material.name : '');
+export const articleLabel = (article: { reference: string; name: string }): string => `${article.reference} — ${article.name}`;
+export const customerOrderLabel = (order: { order_number: string; client: { name: string } | null }): string => order.order_number + (order.client ? ' — ' + order.client.name : '');
+
+/** The short lists the production forms choose from, read when a form opens so they are never stale. The long ones
+ * (clients, suppliers, materials, articles, orders: thousands at a company) are searched as typed: `dw-lookup`. */
 @Injectable({ providedIn: 'root' })
 export class ProductionLists {
   private readonly api = inject(Api);
 
-  /** Every row, page after page: a company can have thousands of materials or articles. */
-  private all<T>(path: string, query: Record<string, string> = {}): Observable<T[]> {
-    return this.api.all<T>(`production/${path}`, query);
+  /** These rows only (`ids[]`), whatever their number: the materials an OF works with… */
+  only<T>(path: string, ids: string[]): Observable<T[]> {
+    return ids.length === 0 ? of([]) : this.api.list<T>(`production/${path}`, { ids, per_page: Math.min(ids.length, 200) }).pipe(map((page) => page.data));
   }
-
-  clients = (): Observable<Party[]> => this.all<Party>('clients');
-  suppliers = (): Observable<Party[]> => this.all<Party>('suppliers');
-  materials = (): Observable<RawMaterial[]> => this.all<RawMaterial>('materials');
-  /** The articles of production; with "all", those made from waste too (an order can sell both). */
-  articles = (kind: 'standard' | 'all' = 'standard'): Observable<Article[]> => this.all<Article>('articles', kind === 'all' ? { kind: 'all' } : {});
-  orders = (): Observable<CustomerOrder[]> => this.all<CustomerOrder>('orders');
   sizeGrids = (): Observable<SizeGrid[]> => this.api.get<SizeGrid[]>('production/size-grids');
   sizes = (): Observable<Size[]> => this.api.get<Size[]>('production/sizes');
   steps = (): Observable<ProductionStep[]> => this.api.get<ProductionStep[]>('production/steps').pipe(map((steps) => steps.filter((step) => step.is_active)));

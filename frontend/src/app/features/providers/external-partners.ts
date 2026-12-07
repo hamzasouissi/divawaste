@@ -209,7 +209,7 @@ export class LinkPartnerDialog {
   protected readonly busy = signal(false);
 
   constructor() {
-    this.api.get<{ ulid: string; legal_name: string; city: string | null }[]>('providers/directory').subscribe({ next: (rows) => this.providers.set(rows), error: (error: unknown) => this.toast.error(error) });
+    this.api.all<{ ulid: string; legal_name: string; city: string | null }>('providers/directory').subscribe({ next: (rows) => this.providers.set(rows), error: (error: unknown) => this.toast.error(error) });
   }
 
   protected async submit(): Promise<void> {
@@ -655,6 +655,6 @@ export class ExternalPartnersComponent {
   }
 
   private load(): void {
-    this.api.get<ExternalPartner[]>('external-partners', { with_inactive: true }).subscribe({ next: (rows) => this.rows.set(rows), error: (error: unknown) => this.toast.error(error) });
+    this.api.all<ExternalPartner>('external-partners', { with_inactive: true }).subscribe({ next: (rows) => this.rows.set(rows), error: (error: unknown) => this.toast.error(error) });
   }
 }

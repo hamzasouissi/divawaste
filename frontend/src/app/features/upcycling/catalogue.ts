@@ -1,5 +1,4 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { TranslocoDirective } from '@jsverse/transloco';
@@ -25,7 +24,7 @@ import { ListStore } from '../../ui/list-store';
 import { PageHeaderComponent, StatusComponent } from '../../ui/page';
 import { SELECT } from '../../ui/select';
 import { StateComponent } from '../../ui/state';
-import { DECIMAL, ProductionLists, blankToNull, decimal } from '../production/production-data';
+import { DECIMAL, Party, articleLabel, blankToNull, decimal } from '../production/production-data';
 import { Catalogue, CatalogueProduct, CatalogueRequest, CatalogueRequestStatus, catalogueLink } from './upcycling-data';
 
 const REQUEST_STATUSES: CatalogueRequestStatus[] = ['new', 'answered', 'converted', 'declined'];
@@ -392,10 +391,7 @@ export class CataloguePage {
         <div class="dw-dialog-body">
           <div class="dw-form">
             <dw-field class="dw-span-2" [label]="t('production.clients.one')">
-              <dw-select formControlName="client">
-                <dw-option value="" [label]="t('upcycling.requests.newClient')" />
-                @for (client of clients(); track client.ulid) { <dw-option [value]="client.ulid" [label]="client.code + ' — ' + client.name" /> }
-              </dw-select>
+              <dw-lookup formControlName="client" path="production/clients" [label]="clientLabel" [placeholder]="t('upcycling.requests.newClient')" clearable />
             </dw-field>
             @if (!form.controls.client.value) {
               <dw-field [label]="t('upcycling.requests.clientCode')"><input pInputText formControlName="code" maxlength="40" class="dw-mono" /></dw-field>
@@ -403,7 +399,7 @@ export class CataloguePage {
             }
             @if (!data.article) {
               <dw-field class="dw-span-2" [label]="t('upcycling.articles.one')">
-                <dw-select formControlName="article">@for (article of articles(); track article.ulid) { <dw-option [value]="article.ulid" [label]="article.reference + ' — ' + article.name" /> }</dw-select>
+                <dw-lookup formControlName="article" path="upcycling/articles" [label]="articleLabel" />
               </dw-field>
             }
             <dw-field [label]="t('production.orders.number')"><input pInputText formControlName="order_number" maxlength="60" required /></dw-field>
@@ -432,8 +428,8 @@ export class RequestOrderDialog {
   private readonly session = inject(Session);
   protected readonly money = this.session.can('production.finance.view');
   protected readonly currency = this.session.company()?.currency_code ?? '';
-  protected readonly clients = toSignal(inject(ProductionLists).clients(), { initialValue: [] });
-  protected readonly articles = toSignal(this.api.all<{ ulid: string; reference: string; name: string }>('upcycling/articles'), { initialValue: [] });
+  protected readonly clientLabel = (client: Party): string => `${client.code} — ${client.name}`;
+  protected readonly articleLabel = articleLabel;
   protected readonly busy = signal(false);
   private readonly buyer = this.data.buyer_company || this.data.buyer_name;
   protected readonly form = inject(FormBuilder).nonNullable.group({
@@ -620,7 +616,7 @@ export class CatalogueRequestsPage {
     // Opened from a notification: that request at once.
     const wanted = inject(ActivatedRoute).snapshot.queryParamMap.get('request');
     if (wanted) {
-      this.api.list<CatalogueRequest>('upcycling/catalogue/requests', { per_page: 200 }).subscribe((page) => {
+      this.api.list<CatalogueRequest>('upcycling/catalogue/requests', { ids: [wanted], per_page: 1 }).subscribe((page) => {
         const found = page.data.find((item) => item.ulid === wanted);
         if (found) {
           this.open(found);

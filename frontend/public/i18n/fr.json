@@ -1,5 +1,7 @@
 {
   "common": {
+    "shownOf": "{{shown}} affichés sur {{total}}",
+    "showMore": "Afficher {{count}} de plus",
     "loading": "Chargement en cours",
     "loadFailed": "Le chargement a échoué",
     "retry": "Réessayer",
@@ -55,6 +57,11 @@
     "moreActions": "Plus d'actions",
     "next": "Suivant",
     "undo": "Annuler"
+  },
+  "lookup": {
+    "more": "{{shown}} affichés sur {{total}} : tapez pour affiner",
+    "none": "Aucun résultat",
+    "searching": "Recherche…"
   },
   "paginator": {
     "perPage": "Lignes par page",

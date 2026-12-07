@@ -1,5 +1,7 @@
 {
   "common": {
+    "shownOf": "{{shown}} shown of {{total}}",
+    "showMore": "Show {{count}} more",
     "loading": "Loading",
     "loadFailed": "Loading failed",
     "retry": "Retry",
@@ -55,6 +57,11 @@
     "moreActions": "More actions",
     "next": "Next",
     "undo": "Undo"
+  },
+  "lookup": {
+    "more": "{{shown}} shown of {{total}}: type to narrow",
+    "none": "No results",
+    "searching": "Searching…"
   },
   "paginator": {
     "perPage": "Rows per page",

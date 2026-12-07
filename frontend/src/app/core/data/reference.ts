@@ -57,8 +57,8 @@ export class ReferenceData {
   }
 
   wasteTypes(): Observable<WasteType[]> {
-    this.types$ ??= this.api.list<WasteType>('waste-types', { per_page: 100 }).pipe(
-      map((page) => page.data),
+    // Every type, page after page: a choice must not stop at the first hundred.
+    this.types$ ??= this.api.all<WasteType>('waste-types').pipe(
       shareReplay({ bufferSize: 1, refCount: false }),
     );
 

@@ -25,7 +25,7 @@ import { ListStore } from '../../ui/list-store';
 import { PageHeaderComponent, StatusComponent } from '../../ui/page';
 import { SearchComponent } from '../../ui/search';
 import { SELECT } from '../../ui/select';
-import { Article, DECIMAL, KIND_ICON, MaterialKind, ProductionLists, RawMaterial, WasteMethod, blankToNull, decimal } from './production-data';
+import { Article, DECIMAL, KIND_ICON, MaterialKind, RawMaterial, WasteMethod, blankToNull, decimal, materialLabel, partyLabel } from './production-data';
 
 /** A figure typed with a comma or a point; nothing typed is 0. */
 const num = (value: unknown): number => Number(String(value ?? '').replace(',', '.')) || 0;
@@ -75,10 +75,7 @@ export const MATERIAL_KINDS: { code: MaterialKind; icon: string }[] = [
 
             <dw-field [label]="t('production.material.category')"><input pInputText formControlName="category" maxlength="80" /></dw-field>
             <dw-field [label]="t('production.material.defaultSupplier')">
-              <dw-select formControlName="supplier">
-                <dw-option value="" label="—" />
-                @for (supplier of suppliers(); track supplier.ulid) { <dw-option [value]="supplier.ulid" [label]="supplier.name" /> }
-              </dw-select>
+              <dw-lookup formControlName="supplier" path="production/suppliers" [label]="partyLabel" placeholder="—" clearable />
               <small dwHint>{{ t('production.material.defaultSupplierHint') }}</small>
             </dw-field>
             @if (v().unit === 'm') {
@@ -200,7 +197,7 @@ export class MaterialDialog {
 
   protected readonly kinds = MATERIAL_KINDS;
   protected readonly vocabulary = toSignal(inject(ReferenceData).vocabulary());
-  protected readonly suppliers = toSignal(inject(ProductionLists).suppliers(), { initialValue: [] });
+  protected readonly partyLabel = partyLabel;
   private readonly reference = inject(ReferenceData);
   private readonly dialogs = inject(Dialogs);
   protected readonly canCreateType = inject(Session).can('waste_types.manage');
@@ -429,10 +426,7 @@ export class MaterialDialog {
             <dw-field [label]="t('production.articles.family')"><input pInputText formControlName="family" maxlength="80" /></dw-field>
             <dw-field class="dw-span-2" [label]="t('production.designation')"><input pInputText formControlName="name" maxlength="191" required /></dw-field>
             <dw-field class="dw-span-2" [label]="t('production.clients.one')">
-              <dw-select formControlName="client">
-                <dw-option value="" label="—" />
-                @for (client of clients(); track client.ulid) { <dw-option [value]="client.ulid" [label]="client.name" /> }
-              </dw-select>
+              <dw-lookup formControlName="client" path="production/clients" [label]="partyLabel" placeholder="—" clearable />
             </dw-field>
 
             <section class="dw-span-2 part">
@@ -440,9 +434,8 @@ export class MaterialDialog {
               <p class="dw-muted">{{ t('production.articles.consumptionHint') }}</p>
               @for (line of materials.controls; track line; let i = $index) {
                 <div class="line" [formGroup]="line">
-                  <dw-select formControlName="material" [ariaLabel]="t('production.materials.one')" [placeholder]="t('production.materials.one')">
-                    @for (material of options(); track material.ulid) { <dw-option [value]="material.ulid" [label]="material.reference + (material.name && material.name !== material.reference ? ' — ' + material.name : '')" [disabled]="taken(material.ulid, i)" /> }
-                  </dw-select>
+                  <dw-lookup formControlName="material" path="production/materials" [label]="materialLabel" [disable]="takenBy(i)" [ariaLabel]="t('production.materials.one')"
+                    [placeholder]="t('production.materials.one')" (picked)="known($event)" />
                   <span class="qty"><input pInputText formControlName="quantity_per_piece" inputmode="decimal" [placeholder]="t('production.articles.perPiece')" [attr.aria-label]="t('production.articles.perPiece')" />
                     <span class="suffix">{{ unitOf(line.value.material) }}</span></span>
                   <button pButton text rounded severity="secondary" class="dw-icon-btn" type="button" (click)="materials.removeAt(i)" [attr.aria-label]="t('common.remove')" [title]="t('common.remove')"><dw-icon>close</dw-icon></button>
@@ -478,10 +471,11 @@ export class ArticleDialog {
   private readonly toast = inject(Toast);
   private readonly ref = inject(DialogRef);
   private readonly fb = inject(FormBuilder);
-  private readonly lists = inject(ProductionLists);
 
-  protected readonly clients = toSignal(this.lists.clients(), { initialValue: [] });
-  protected readonly options = toSignal(this.lists.materials(), { initialValue: [] });
+  protected readonly partyLabel = partyLabel;
+  protected readonly materialLabel = materialLabel;
+  /** The unit of each material chosen (as its row comes in): what one piece consumes is said in it. */
+  private readonly units = signal<Record<string, string>>({});
   protected readonly busy = signal(false);
   private readonly transloco = inject(TranslocoService);
   /** "1,35" in French: a number is shown the way it is typed. */
@@ -509,7 +503,7 @@ export class ArticleDialog {
 
   /** What one piece consumes is said in the unit of the material: "m / pièce". */
   protected unitOf(ulid: string): string {
-    const unit = this.options().find((m) => m.ulid === ulid)?.unit;
+    const unit = this.units()[ulid];
 
     return unit ? this.transloco.translate('production.articles.perPieceUnit.' + unit) : '';
   }
@@ -518,8 +512,22 @@ export class ArticleDialog {
     this.materials.push(this.line());
   }
 
-  protected taken(ulid: string, index: number): boolean {
-    return this.materials.controls.some((line, i) => i !== index && line.value.material === ulid);
+  protected known(material: RawMaterial | null): void {
+    if (material) {
+      this.units.update((units) => ({ ...units, [material.ulid]: material.unit }));
+    }
+  }
+
+  /** A material already on another line of the article cannot be chosen twice. */
+  private readonly takers = new Map<number, (material: RawMaterial) => boolean>();
+  protected takenBy(index: number): (material: RawMaterial) => boolean {
+    let taker = this.takers.get(index);
+    if (!taker) {
+      taker = (material) => this.materials.controls.some((line, i) => i !== index && line.value.material === material.ulid);
+      this.takers.set(index, taker);
+    }
+
+    return taker;
   }
 
   protected async submit(): Promise<void> {

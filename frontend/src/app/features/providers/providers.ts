@@ -14,6 +14,7 @@ import { CodePipe, DatePipe, LocalizedPipe } from '../../core/format/pipes';
 import { Confirm } from '../../ui/confirm';
 import { PageHeaderComponent, StatusComponent } from '../../ui/page';
 import { SearchComponent } from '../../ui/search';
+import { MoreRows, MoreRowsComponent } from '../../ui/more-rows';
 import { StateComponent } from '../../ui/state';
 import { CheckboxComponent } from '../../ui/checkbox';
 import { IconComponent } from '../../ui/icon';
@@ -41,7 +42,7 @@ interface DirectoryFilter {
 @Component({
   imports: [
     HelpComponent, RouterLink,
-    TranslocoDirective, PageHeaderComponent, StatusComponent, SearchComponent, StateComponent, CodePipe, DatePipe, LocalizedPipe, IconComponent, ButtonDirective, ...SELECT, CheckboxComponent, FilterBarComponent, ExternalPartnersComponent, SegmentedComponent],
+    TranslocoDirective, PageHeaderComponent, StatusComponent, SearchComponent, StateComponent, CodePipe, DatePipe, LocalizedPipe, IconComponent, ButtonDirective, ...SELECT, CheckboxComponent, FilterBarComponent, ExternalPartnersComponent, SegmentedComponent, MoreRowsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <ng-container *transloco="let t">
@@ -66,7 +67,7 @@ interface DirectoryFilter {
         <dw-checkbox [checked]="filter().hazardous" (checkedChange)="patch({ hazardous: $event })">{{ t('providers.hazardousOnly') }}</dw-checkbox>
       </dw-filter-bar>
 
-      <dw-state [loading]="loading()" [error]="error()" [empty]="rows().length === 0" [keepContent]="rows().length > 0" icon="handshake"
+      <dw-state [loading]="list.loading() && rows().length === 0" [error]="rows().length === 0 ? list.error() : null" [empty]="rows().length === 0" [keepContent]="rows().length > 0" icon="handshake"
         [emptyTitle]="t('providers.emptyTitle')" [emptyHint]="t('providers.emptyHint')" (retry)="load()">
         <div class="cards">
           @for (provider of shown(); track provider.ulid) {
@@ -158,6 +159,7 @@ interface DirectoryFilter {
             </article>
           }
         </div>
+        <dw-more-rows [list]="list" [step]="30" />
       </dw-state>
     </ng-container>
   `,
@@ -191,13 +193,16 @@ export class ProvidersPage {
   protected readonly vocabulary = toSignal(inject(ReferenceData).vocabulary());
   protected readonly view = signal<'mine' | 'directory'>('mine');
   protected readonly filter = signal<DirectoryFilter>({ search: '', channel: '', partners_only: true, hazardous: false });
-  protected readonly rows = signal<DirectoryProvider[]>([]);
+  /** The providers that fit best first, thirty at a time. */
+  protected readonly list = new MoreRows<DirectoryProvider>((page) => {
+    const { search, channel, partners_only, hazardous } = this.filter();
+
+    return this.api.list<DirectoryProvider>('providers/directory', { filter: { search, channel, partners_only: partners_only || null, hazardous: hazardous || null }, per_page: 30, page });
+  });
+  protected readonly rows = this.list.rows;
   /** The directory shows everyone who is not already a partner. */
   protected readonly shown = computed(() => (this.view() === 'directory' ? this.rows().filter((provider) => provider.partnership?.status !== 'active') : this.rows()));
-  protected readonly loading = signal(true);
   protected readonly busy = signal(false);
-  protected readonly error = signal<unknown>(null);
-  private request = 0;
 
   constructor() {
     // ?view=directory (DAVI's "choose your providers") opens the directory; the list of partners otherwise
@@ -252,26 +257,9 @@ export class ProvidersPage {
     this.load();
   }
 
+  /** A newer question cancels the older one: a slow answer never replaces a newer one. */
   protected load(): void {
-    const request = ++this.request;
-    const { search, channel, partners_only, hazardous } = this.filter();
-    this.loading.set(true);
-    this.error.set(null);
-    this.api.get<DirectoryProvider[]>('providers/directory', { filter: { search, channel, partners_only: partners_only || null, hazardous: hazardous || null } }).subscribe({
-      next: (rows) => {
-        // A slower, older answer must not replace a newer one.
-        if (request === this.request) {
-          this.rows.set(rows);
-          this.loading.set(false);
-        }
-      },
-      error: (error: unknown) => {
-        if (request === this.request) {
-          this.error.set(error);
-          this.loading.set(false);
-        }
-      },
-    });
+    this.list.reset();
   }
 
   protected async add(provider: DirectoryProvider): Promise<void> {

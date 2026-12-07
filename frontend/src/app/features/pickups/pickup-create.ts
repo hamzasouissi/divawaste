@@ -21,6 +21,7 @@ import { DateComponent } from '../../ui/date';
 import { FIELD } from '../../ui/field';
 import { IconComponent } from '../../ui/icon';
 import { MoreComponent } from '../../ui/more';
+import { MoreRows, MoreRowsComponent } from '../../ui/more-rows';
 import { SELECT } from '../../ui/select';
 
 function today(): string {
@@ -49,7 +50,7 @@ interface ContractLine {
 
 @Component({
   imports: [
-    FormsModule, RouterLink, TranslocoDirective, MoreComponent, PageHeaderComponent, StatusComponent, StateComponent, DatePipe, KnownWeightPipe, LotMeasurePipe, IconComponent, ButtonDirective, ...FIELD, ...SELECT, CheckboxComponent, DateComponent, LimitsComponent, RequirementsComponent, Textarea,
+    FormsModule, RouterLink, TranslocoDirective, MoreComponent, PageHeaderComponent, StatusComponent, StateComponent, DatePipe, KnownWeightPipe, LotMeasurePipe, IconComponent, ButtonDirective, ...FIELD, ...SELECT, CheckboxComponent, DateComponent, LimitsComponent, RequirementsComponent, Textarea, MoreRowsComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -64,7 +65,7 @@ interface ContractLine {
               @for (item of sites; track item.ulid) { <dw-option [value]="item.ulid" [label]="item.name" /> }
             </dw-select>
           </div>
-          <dw-state [loading]="loadingLots()" [error]="lotsError()" [empty]="lots().length === 0" [emptyTitle]="t('pickups.create.noLots')" icon="inventory_2" (retry)="loadLots()">
+          <dw-state [loading]="lotList.loading() && lots().length === 0" [error]="lots().length === 0 ? lotList.error() : null" [empty]="lots().length === 0" [emptyTitle]="t('pickups.create.noLots')" icon="inventory_2" (retry)="loadLots()">
             <table class="dw-table pick">
               <thead>
                 <tr>
@@ -82,6 +83,7 @@ interface ContractLine {
                 }
               </tbody>
             </table>
+            <dw-more-rows [list]="lotList" />
           </dw-state>
         </section>
 
@@ -241,9 +243,18 @@ export class PickupCreatePage {
     ? { lots: (this.params.get('lots') ?? '').split(',').filter(Boolean), zone: this.params.get('zone') }
     : null;
   protected readonly site = signal(this.sites.find((site) => site.ulid === this.params.get('site'))?.ulid ?? this.sites[0]?.ulid ?? '');
-  protected readonly lots = signal<Lot[]>([]);
-  protected readonly loadingLots = signal(false);
-  protected readonly lotsError = signal<unknown>(null);
+  /** Lots still on the site and not yet promised to another pickup: a hundred at a time, the oldest first. */
+  protected readonly lotList = new MoreRows<Lot>(
+    (page) => this.api.list<Lot>('lots', { filter: { site: this.site(), status: ['created', 'stored'] }, sort: 'generated_at', per_page: 100, page }),
+    (rows) => {
+      const wanted = this.preselect;
+      if (wanted) {
+        this.preselect = null;
+        this.selected.set(rows.filter((lot) => wanted.lots.includes(lot.ulid) || (wanted.zone !== null && lot.zone?.ulid === wanted.zone)).map((lot) => lot.ulid));
+      }
+    },
+  );
+  protected readonly lots = this.lotList.rows;
   protected readonly selected = signal<string[]>([]);
   protected readonly providers = signal<DirectoryProvider[]>([]);
   private readonly externals = signal<ExternalPartner[]>([]);
@@ -349,17 +360,17 @@ export class PickupCreatePage {
   constructor() {
     this.loadLots();
     if (this.session.uses('contracts') && this.session.can('contracts.view')) {
-      this.api.list<ContractLine>('contracts', { per_page: 100 }).subscribe({
-        next: (page) => {
-          this.contracts.set(page.data);
-          this.contracted.set(new Set(page.data.filter((contract) => contract.state === 'active' && contract.party_role === 'receiver' && contract.party !== null).map((contract) => contract.party?.ulid ?? '')));
+      this.api.all<ContractLine>('contracts').subscribe({
+        next: (contracts) => {
+          this.contracts.set(contracts);
+          this.contracted.set(new Set(contracts.filter((contract) => contract.state === 'active' && contract.party_role === 'receiver' && contract.party !== null).map((contract) => contract.party?.ulid ?? '')));
         },
         error: () => undefined,
       });
     }
-    this.api.get<DirectoryProvider[]>('providers/directory', { filter: { partners_only: true } }).subscribe({ next: (providers) => this.providers.set(providers), error: (error: unknown) => this.toast.error(error) });
+    this.api.all<DirectoryProvider>('providers/directory', { filter: { partners_only: true } }).subscribe({ next: (providers) => this.providers.set(providers), error: (error: unknown) => this.toast.error(error) });
     // A partner that has opened an account is chosen among the providers of the platform from then on.
-    this.api.get<ExternalPartner[]>('external-partners').subscribe({ next: (partners) => this.externals.set(partners.filter((partner) => !partner.linked_company)), error: (error: unknown) => this.toast.error(error) });
+    this.api.all<ExternalPartner>('external-partners').subscribe({ next: (partners) => this.externals.set(partners.filter((partner) => !partner.linked_company)), error: (error: unknown) => this.toast.error(error) });
     // The API refuses a request that no authorisation covers; asking first lets the form say so before sending.
     effect(() => {
       const lots = this.selected();
@@ -437,26 +448,9 @@ export class PickupCreatePage {
 
   /** Lots still on the site and not yet promised to another pickup. */
   protected loadLots(): void {
-    if (!this.site()) {
-      return;
+    if (this.site()) {
+      this.lotList.reset();
     }
-    this.loadingLots.set(true);
-    this.lotsError.set(null);
-    this.api.list<Lot>('lots', { filter: { site: this.site(), status: ['created', 'stored'] }, sort: 'generated_at', per_page: 100 }).subscribe({
-      next: (page) => {
-        this.lots.set(page.data);
-        this.loadingLots.set(false);
-        const wanted = this.preselect;
-        if (wanted) {
-          this.preselect = null;
-          this.selected.set(page.data.filter((lot) => wanted.lots.includes(lot.ulid) || (wanted.zone !== null && lot.zone?.ulid === wanted.zone)).map((lot) => lot.ulid));
-        }
-      },
-      error: (error: unknown) => {
-        this.lotsError.set(error);
-        this.loadingLots.set(false);
-      },
-    });
   }
 
   protected toggle(ulid: string): void {

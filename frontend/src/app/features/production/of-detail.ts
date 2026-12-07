@@ -3,7 +3,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { TranslocoDirective, TranslocoService } from '@jsverse/transloco';
-import { firstValueFrom } from 'rxjs';
+import { catchError, firstValueFrom, of } from 'rxjs';
 import { ButtonDirective } from 'primeng/button';
 import { InputText } from 'primeng/inputtext';
 import { Textarea } from 'primeng/textarea';
@@ -25,7 +25,7 @@ import { CuttingComponent } from './spreads';
 import { OfSizesDialog, SizeRunComponent } from './sizes';
 import { ManufacturingOrderDialog } from './orders';
 import {
-  AMOUNT, ConsumedMaterial, DECIMAL, EXPENSE_CATEGORIES, KIND_ICON, ManufacturingOrder, MaterialKind, OfExpense, OfWaste, ProducedLot, ProducedLotStatus, ProductionLists, blankToNull, decimal, statusTone,
+  AMOUNT, ConsumedMaterial, DECIMAL, EXPENSE_CATEGORIES, KIND_ICON, ManufacturingOrder, MaterialKind, OfExpense, OfWaste, ProducedLot, ProducedLotStatus, ProductionLists, RawMaterial, blankToNull, decimal, partyLabel, statusTone,
 } from './production-data';
 
 /**
@@ -130,7 +130,8 @@ export class ConsumptionsDialog {
   private readonly lists = inject(ProductionLists);
 
   protected readonly sites = inject(Session).sitesFor('sites.view');
-  private readonly materials = toSignal(this.lists.materials(), { initialValue: [] });
+  /** The materials of the OF, with their received lots (to say which one was consumed). */
+  private readonly materials = toSignal(this.lists.only<RawMaterial>('materials', (this.data.materials ?? []).map((m) => m.material)).pipe(catchError(() => of([] as RawMaterial[]))), { initialValue: [] });
   protected readonly stepOptions = toSignal(this.lists.steps(), { initialValue: [] });
   protected readonly busy = signal(false);
   protected readonly lines = this.fb.array((this.data.consumptions ?? []).map((line) => this.line(line.material, line.batch ?? '', String(+line.quantity), line.step ?? '', line.site ?? '', line.consumed_on ?? '', line.notes ?? '')));
@@ -307,7 +308,7 @@ export interface ExpenseDialogData {
             <dw-field [label]="t('fields.date')"><dw-date formControlName="incurred_on" /></dw-field>
             <dw-field [label]="t('production.currency')"><input pInputText formControlName="currency_code" maxlength="3" [placeholder]="currency" class="dw-mono" /></dw-field>
             <dw-field [label]="t('production.expenses.payee')">
-              <dw-select formControlName="supplier"><dw-option value="" label="—" />@for (supplier of suppliers(); track supplier.ulid) { <dw-option [value]="supplier.ulid" [label]="supplier.name" /> }</dw-select>
+              <dw-lookup formControlName="supplier" path="production/suppliers" [label]="partyLabel" placeholder="—" clearable />
             </dw-field>
             <dw-field [label]="t('production.expenses.reference')"><input pInputText formControlName="reference" maxlength="80" /><small dwHint>{{ t('production.expenses.referenceHint') }}</small></dw-field>
             <dw-field class="dw-span-2" [label]="t('fields.notes')"><textarea pTextarea formControlName="notes" rows="2" maxlength="500"></textarea></dw-field>
@@ -330,7 +331,7 @@ export class ExpenseDialog {
 
   protected readonly categories = EXPENSE_CATEGORIES;
   protected readonly currency = inject(Session).company()?.currency_code ?? '';
-  protected readonly suppliers = toSignal(inject(ProductionLists).suppliers(), { initialValue: [] });
+  protected readonly partyLabel = partyLabel;
   protected readonly busy = signal(false);
   private readonly expense = this.data.expense;
   protected readonly form = inject(FormBuilder).nonNullable.group({

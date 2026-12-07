@@ -24,7 +24,7 @@ import { KpiComponent, PageHeaderComponent, StatusComponent } from '../../ui/pag
 import { SearchComponent } from '../../ui/search';
 import { SELECT } from '../../ui/select';
 import { StateComponent } from '../../ui/state';
-import { DECIMAL, OfStatus, ProductionLists, RawMaterial, blankToNull, decimal, statusTone } from '../production/production-data';
+import { DECIMAL, OfStatus, RawMaterial, articleLabel, blankToNull, customerOrderLabel, decimal, materialLabel, partyLabel, statusTone } from '../production/production-data';
 import { UpcycledArticle, UpcyclingOrder, UpcyclingStats } from './upcycling-data';
 
 const STATUSES: OfStatus[] = ['planned', 'in_progress', 'completed', 'cancelled'];
@@ -52,7 +52,7 @@ const LINE_STYLES = `
             <dw-field [label]="t('production.articles.family')"><input pInputText formControlName="family" maxlength="80" /></dw-field>
             <dw-field class="dw-span-2" [label]="t('production.designation')"><input pInputText formControlName="name" maxlength="191" required /></dw-field>
             <dw-field [label]="t('production.clients.one')">
-              <dw-select formControlName="client"><dw-option value="" label="—" />@for (client of clients(); track client.ulid) { <dw-option [value]="client.ulid" [label]="client.name" /> }</dw-select>
+              <dw-lookup formControlName="client" path="production/clients" [label]="partyLabel" placeholder="—" clearable />
             </dw-field>
 
             <section class="dw-span-2 part">
@@ -75,9 +75,8 @@ const LINE_STYLES = `
               <p class="dw-muted">{{ t('upcycling.articles.materialsHint') }}</p>
               @for (line of materials.controls; track line; let i = $index) {
                 <div class="line" [formGroup]="line">
-                  <dw-select formControlName="material" [ariaLabel]="t('production.materials.one')" [placeholder]="t('production.materials.one')">
-                    @for (material of materialOptions(); track material.ulid) { <dw-option [value]="material.ulid" [label]="material.reference + ' — ' + material.name" [disabled]="taken(materials, 'material', material.ulid, i)" /> }
-                  </dw-select>
+                  <dw-lookup formControlName="material" path="production/materials" [label]="materialLabel" [disable]="takenBy(i)" [ariaLabel]="t('production.materials.one')"
+                    [placeholder]="t('production.materials.one')" />
                   <input pInputText formControlName="quantity_per_piece" inputmode="decimal" [placeholder]="t('production.articles.perPiece')" [attr.aria-label]="t('production.articles.perPiece')" />
                   <button pButton text rounded severity="secondary" class="dw-icon-btn" type="button" (click)="materials.removeAt(i)" [attr.aria-label]="t('common.remove')" [title]="t('common.remove')"><dw-icon>close</dw-icon></button>
                 </div>
@@ -103,11 +102,10 @@ export class UpcycledArticleDialog {
   private readonly toast = inject(Toast);
   private readonly ref = inject(DialogRef);
   private readonly fb = inject(FormBuilder);
-  private readonly lists = inject(ProductionLists);
 
-  protected readonly clients = toSignal(this.lists.clients(), { initialValue: [] });
+  protected readonly partyLabel = partyLabel;
+  protected readonly materialLabel = materialLabel;
   protected readonly types = toSignal(inject(ReferenceData).wasteTypes().pipe(map((types) => types.filter((type) => type.is_active && !type.is_hazardous))), { initialValue: [] });
-  protected readonly materialOptions = toSignal(this.lists.materials().pipe(catchError(() => of([] as RawMaterial[]))), { initialValue: [] as RawMaterial[] });
   protected readonly busy = signal(false);
   protected readonly inputs = this.fb.array((this.data?.inputs ?? [null]).map((line) => this.input(line?.waste_type ?? '', line ? String(+line.kg_per_piece) : '')));
   protected readonly materials = this.fb.array((this.data?.materials ?? []).map((line) => this.material(line.material, String(+line.quantity_per_piece))));
@@ -132,6 +130,18 @@ export class UpcycledArticleDialog {
   /** A waste type or material already on another line is not offered twice. */
   protected taken(lines: FormArray, key: string, value: string, index: number): boolean {
     return lines.controls.some((line, i) => i !== index && line.value[key] === value);
+  }
+
+  /** A material already on another line cannot be chosen twice. */
+  private readonly takers = new Map<number, (material: RawMaterial) => boolean>();
+  protected takenBy(index: number): (material: RawMaterial) => boolean {
+    let taker = this.takers.get(index);
+    if (!taker) {
+      taker = (material) => this.taken(this.materials, 'material', material.ulid, index);
+      this.takers.set(index, taker);
+    }
+
+    return taker;
   }
 
   protected async submit(): Promise<void> {
@@ -227,26 +237,21 @@ export class UpcycledArticlesPage {
       <dw-dialog-title>{{ t(data ? 'upcycling.orders.edit' : 'upcycling.orders.new') }}</dw-dialog-title>
       <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
         <div class="dw-dialog-body">
-          @if (articles().length === 0 && !data) { <p class="dw-muted none">{{ t('upcycling.orders.noArticle') }}</p> }
+          @if (noArticle() && !data) { <p class="dw-muted none">{{ t('upcycling.orders.noArticle') }}</p> }
           <div class="dw-form">
             <dw-field [label]="t('upcycling.orders.number')"><input pInputText formControlName="order_number" maxlength="60" required /></dw-field>
             <dw-field [label]="t('fields.status')">
               <dw-select formControlName="status">@for (status of statuses; track status) { <dw-option [value]="status" [label]="t('production.ofStatus.' + status)" /> }</dw-select>
             </dw-field>
             <dw-field class="dw-span-2" [label]="t('upcycling.articles.one')">
-              <dw-select formControlName="article" required>
-                @for (article of articles(); track article.ulid) { <dw-option [value]="article.ulid" [label]="article.reference + ' — ' + article.name" /> }
-              </dw-select>
+              <dw-lookup formControlName="article" path="upcycling/articles" [label]="articleLabel" (picked)="article.set($event)" />
             </dw-field>
             <dw-field [label]="t('production.of.planned')">
               <input pInputText type="number" formControlName="quantity_planned" min="1" required />
               @if (needed(); as kg) { <small dwHint>{{ t('upcycling.orders.needsHint', { kg }) }}</small> }
             </dw-field>
             <dw-field [label]="t('production.orders.one')">
-              <dw-select formControlName="customer_order">
-                <dw-option value="" [label]="t('production.of.noOrder')" />
-                @for (order of orders(); track order.ulid) { <dw-option [value]="order.ulid" [label]="order.order_number + ' — ' + (order.client?.name ?? '')" /> }
-              </dw-select>
+              <dw-lookup formControlName="customer_order" path="production/orders" [label]="orderLabel" [placeholder]="t('production.of.noOrder')" clearable />
             </dw-field>
             <dw-field [label]="t('production.of.startedOn')"><dw-date formControlName="started_on" /></dw-field>
             <dw-field [label]="t('production.of.finishedOn')"><dw-date formControlName="finished_on" [min]="form.controls.started_on.value || null" /></dw-field>
@@ -269,8 +274,11 @@ export class UpcyclingOrderDialog {
   private readonly ref = inject(DialogRef);
 
   protected readonly statuses = STATUSES;
-  protected readonly articles = toSignal(this.api.all<UpcycledArticle>('upcycling/articles').pipe(catchError(() => of([] as UpcycledArticle[]))), { initialValue: [] as UpcycledArticle[] });
-  protected readonly orders = toSignal(inject(ProductionLists).orders(), { initialValue: [] });
+  /** No upcycled article yet: an order has nothing to make. */
+  protected readonly noArticle = toSignal(this.api.list<UpcycledArticle>('upcycling/articles', { per_page: 1 }).pipe(map((page) => page.meta.total === 0), catchError(() => of(false))), { initialValue: false });
+  protected readonly articleLabel = articleLabel;
+  protected readonly orderLabel = customerOrderLabel;
+  protected readonly article = signal<UpcycledArticle | null>(null);
   protected readonly busy = signal(false);
   protected readonly form = inject(FormBuilder).nonNullable.group({
     order_number: [this.data?.order_number ?? '', Validators.required],
@@ -285,7 +293,7 @@ export class UpcyclingOrderDialog {
   private readonly value = toSignal(this.form.valueChanges, { initialValue: this.form.getRawValue() });
   /** What the planned pieces take of waste, from the article chosen: shown as it is typed. */
   protected readonly needed = computed(() => {
-    const article = this.articles().find((item) => item.ulid === this.value().article);
+    const article = this.article();
     const pieces = Number(this.value().quantity_planned);
 
     return article && pieces > 0 ? (Math.round(pieces * Number(article.waste_kg_per_piece) * 1000) / 1000).toLocaleString() : null;

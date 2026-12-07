@@ -19,6 +19,8 @@ import { StepsComponent } from '../../ui/steps';
 import { PageHeaderComponent, StatusComponent } from '../../ui/page';
 import { SearchComponent } from '../../ui/search';
 import { SELECT } from '../../ui/select';
+import { ListStore } from '../../ui/list-store';
+import { MoreRows, MoreRowsComponent } from '../../ui/more-rows';
 import { StateComponent } from '../../ui/state';
 import { COLOR } from '../../ui/swatch';
 import { CreateListingData, CreateListingDialog, ProposalData, ProposalDialog } from './listing-dialogs';
@@ -119,8 +121,9 @@ export class ListingFactsComponent {
             @for (value of statuses; track value) { <dw-option [value]="value" [label]="t('status.listing.' + value)" /> }
           </dw-select>
         </dw-filter-bar>
-        <dw-data-table [columns]="columns" [rows]="rows()" [loading]="loading()" [error]="error()" [clickable]="true" emptyIcon="storefront"
-          [emptyTitle]="t('marketplace.emptyTitle')" [emptyHint]="t('marketplace.emptyHint')" (rowClick)="open($event)" (retry)="load()">
+        <dw-data-table [columns]="columns" [rows]="list.rows()" [loading]="list.loading()" [error]="list.error()" [total]="list.total()" [pageIndex]="list.page() - 1"
+          [pageSize]="list.perPage()" [clickable]="true" emptyIcon="storefront" [emptyTitle]="t('marketplace.emptyTitle')" [emptyHint]="t('marketplace.emptyHint')"
+          (page)="list.setPage($event.pageIndex + 1, $event.pageSize)" (rowClick)="open($event)" (retry)="list.reload()">
           <ng-template dwCell="number" let-l><span class="dw-mono">{{ l.listing_number }}</span></ng-template>
           <ng-template dwCell="title" let-l>{{ l.title }}<div class="dw-faint">{{ l.site?.name }}</div></ng-template>
           <ng-template dwCell="weight" let-l>@if (l.totals.weight_kg !== null) { {{ l.totals.weight_kg | dwKg }} } @else { — }@if (l.totals.unweighed_lots > 0) { <div class="dw-faint">+ {{ l.totals.unweighed_lots }} {{ t('marketplace.unweighedShort') }}</div> }</ng-template>
@@ -135,7 +138,7 @@ export class ListingFactsComponent {
   `,
   styles: '.todo { margin-inline-start: 8px; padding: 1px 8px; border-radius: 999px; background: var(--dw-warning-soft, var(--dw-surface-2)); color: var(--dw-warning); font-size: 12px; font-weight: 600; }',
 })
-export class MarketplaceListingsPage implements OnInit {
+export class MarketplaceListingsPage {
   private readonly api = inject(Api);
   private readonly router = inject(Router);
   private readonly dialog = inject(Dialogs);
@@ -143,9 +146,7 @@ export class MarketplaceListingsPage implements OnInit {
   protected readonly canManage = inject(Session).sitesFor('marketplace.manage').length > 0;
   protected readonly statuses: ListingStatus[] = ['draft', 'published', 'sold', 'expired', 'cancelled'];
   protected readonly status = signal<ListingStatus[]>([]);
-  protected readonly rows = signal<SellerListing[]>([]);
-  protected readonly loading = signal(true);
-  protected readonly error = signal<unknown>(null);
+  protected readonly list = new ListStore<SellerListing>((query) => this.api.list<SellerListing>('marketplace/listings', { page: query['page'], per_page: query['per_page'], filter: { status: this.status() } }));
   protected readonly columns: Column<SellerListing>[] = [
     { key: 'number', header: 'marketplace.number' },
     { key: 'title', header: 'marketplace.listingTitle' },
@@ -156,17 +157,9 @@ export class MarketplaceListingsPage implements OnInit {
     { key: 'status', header: 'fields.status' },
   ];
 
-  ngOnInit(): void {
-    this.load();
-  }
-
+  /** Another status: from the first page. */
   protected load(): void {
-    this.loading.set(true);
-    this.error.set(null);
-    this.api.get<SellerListing[]>('marketplace/listings', { filter: { status: this.status() } }).subscribe({
-      next: (rows) => { this.rows.set(rows); this.loading.set(false); },
-      error: (error: unknown) => { this.error.set(error); this.loading.set(false); },
-    });
+    this.list.setPage(1, this.list.perPage());
   }
 
   protected open(listing: SellerListing): void {
@@ -348,7 +341,7 @@ export class MarketplaceListingPage implements OnInit {
  * chose to show it), and the listings it negotiated.
  */
 @Component({
-  imports: [TranslocoDirective, ...TABLE, PageHeaderComponent, StatusComponent, HelpComponent, FilterBarComponent, SearchComponent, CheckboxComponent, KgPipe, DatePipe, CodePipe, PriceComponent, StateComponent, ButtonDirective, IconComponent],
+  imports: [TranslocoDirective, ...TABLE, PageHeaderComponent, StatusComponent, HelpComponent, FilterBarComponent, SearchComponent, CheckboxComponent, KgPipe, DatePipe, CodePipe, PriceComponent, StateComponent, ButtonDirective, IconComponent, MoreRowsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <ng-container *transloco="let t">
@@ -361,7 +354,7 @@ export class MarketplaceListingPage implements OnInit {
         </dw-filter-bar>
       </div>
       <!-- B-04: each lot on offer as a card with what a buyer looks at first, and the offer one click away. -->
-      <dw-state [loading]="loading()" [error]="error()" [empty]="rows().length === 0" icon="storefront" [emptyTitle]="t('marketplace.catalogEmptyTitle')" [emptyHint]="t('marketplace.catalogEmptyHint')" (retry)="load()">
+      <dw-state [loading]="list.loading() && rows().length === 0" [error]="rows().length === 0 ? list.error() : null" [empty]="rows().length === 0" icon="storefront" [emptyTitle]="t('marketplace.catalogEmptyTitle')" [emptyHint]="t('marketplace.catalogEmptyHint')" (retry)="load()">
         <div class="cards">
           @for (l of rows(); track l.ulid) {
             <article class="card" (click)="open(l)" (keydown.enter)="open(l)" tabindex="0" role="link" [attr.aria-label]="l.title">
@@ -390,6 +383,7 @@ export class MarketplaceListingPage implements OnInit {
             </article>
           }
         </div>
+        <dw-more-rows [list]="list" [step]="30" />
       </dw-state>
     </ng-container>
   `,
@@ -411,9 +405,9 @@ export class MarketplaceCatalogPage implements OnInit {
 
   protected readonly search = signal('');
   protected readonly mine = signal(false);
-  protected readonly rows = signal<BuyerListing[]>([]);
-  protected readonly loading = signal(true);
-  protected readonly error = signal<unknown>(null);
+  /** The listings open to offers, thirty at a time. */
+  protected readonly list = new MoreRows<BuyerListing>((page) => this.api.list<BuyerListing>('marketplace/catalog', { filter: { search: this.search() || null, mine: this.mine() || null }, per_page: 30, page }));
+  protected readonly rows = this.list.rows;
   protected readonly columns: Column<BuyerListing>[] = [
     { key: 'title', header: 'marketplace.listingTitle' },
     { key: 'waste', header: 'fields.wasteType', hideBelow: 720 },
@@ -428,12 +422,7 @@ export class MarketplaceCatalogPage implements OnInit {
   }
 
   protected load(): void {
-    this.loading.set(true);
-    this.error.set(null);
-    this.api.get<BuyerListing[]>('marketplace/catalog', { filter: { search: this.search() || null, mine: this.mine() || null } }).subscribe({
-      next: (rows) => { this.rows.set(rows); this.loading.set(false); },
-      error: (error: unknown) => { this.error.set(error); this.loading.set(false); },
-    });
+    this.list.reset();
   }
 
   protected open(listing: BuyerListing): void {

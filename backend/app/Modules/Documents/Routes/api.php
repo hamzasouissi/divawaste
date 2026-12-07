@@ -320,7 +320,10 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
     Route::get('waste-authorizations', function (Request $request) use ($allow, $data) {
         $allow($request, 'waste_types.view');
 
-        return ['data' => WasteAuthorization::query()->orderByDesc('valid_until')->orderByDesc('id')->get()->map($data)];
+        $page = WasteAuthorization::query()->orderByDesc('valid_until')->orderByDesc('id')->paginate(min((int) $request->integer('per_page', 25), 200));
+
+        return ['data' => collect($page->items())->map($data)->values(),
+            'meta' => ['current_page' => $page->currentPage(), 'per_page' => $page->perPage(), 'total' => $page->total(), 'last_page' => $page->lastPage()]];
     })->name('waste-authorizations.index');
 
     Route::post('waste-authorizations', function (Request $request, ReferenceCodes $codes) use ($allow, $data, $rules, $save) {

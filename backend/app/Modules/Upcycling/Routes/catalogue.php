@@ -130,7 +130,10 @@ Route::middleware(['auth:sanctum', 'tenant'])->prefix('upcycling/catalogue')->gr
      */
     Route::get('requests', function (Request $request, CatalogueData $data) use ($view) {
         $view($request);
+        $ids = array_filter((array) $request->input('ids', []), 'is_string');
         $paginator = CatalogueRequest::query()
+            // `ids[]`: these requests (the one a notification opens).
+            ->when($ids, fn (Builder $query) => $query->whereIn('ulid', array_map('strtoupper', array_slice(array_values($ids), 0, 100))))
             ->when($request->string('status')->toString(), fn (Builder $query, string $value) => $query->where('status', $value))
             ->orderByRaw("status = 'new' desc")->orderByDesc('id')->paginate(min((int) $request->integer('per_page', 25), 200));
 

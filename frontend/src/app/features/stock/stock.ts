@@ -502,11 +502,11 @@ export class StockPage {
     this.error.set(null);
     forkJoin({
       stock: this.api.raw<StockResponse>('stock', { filter: { site: this.site() || null } }),
-      thresholds: this.api.list<StockThreshold>('stock-thresholds', { per_page: 100 }),
+      thresholds: this.api.all<StockThreshold>('stock-thresholds'),
     }).subscribe({
       next: ({ stock, thresholds }) => {
         this.stock.set(stock);
-        this.thresholds.set(thresholds.data);
+        this.thresholds.set(thresholds);
         this.loading.set(false);
       },
       error: (error: unknown) => {

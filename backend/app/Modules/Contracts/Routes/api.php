@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Catalog\Models\WasteType;
+use App\Modules\Common\Support\Pages;
 use App\Modules\Contracts\Actions\ManageContracts;
 use App\Modules\Contracts\Models\Contract;
 use App\Modules\Contracts\Support\ContractTerms;
@@ -86,12 +87,13 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
             'filter.party_role' => ['nullable', Rule::in(['receiver', 'transporter'])],
         ]);
         $filter = $input['filter'] ?? [];
+        // The state of a contract (upcoming, expired…) is worked out from its dates: filtered once read, then a page sent.
         $rows = Contract::query()->when($filter['party_role'] ?? null, fn ($q, $role) => $q->where('party_role', $role))
-            ->orderByRaw("FIELD(status, 'active', 'draft', 'terminated')")->orderByDesc('starts_on')->limit(500)->get()
+            ->orderByRaw("FIELD(status, 'active', 'draft', 'terminated')")->orderByDesc('starts_on')->limit(2000)->get()
             ->map(fn (Contract $contract) => ContractTerms::present($contract, false))
             ->when($filter['state'] ?? null, fn ($rows, $states) => $rows->filter(fn (array $row) => in_array($row['state'], $states, true)));
 
-        return ['data' => $rows->values()];
+        return Pages::of($rows->values(), $request);
     })->name('contracts.index');
 
     Route::post('contracts', function (Request $request, ManageContracts $contracts) use ($manage, $rules, $data) {

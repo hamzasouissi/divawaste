@@ -8,7 +8,7 @@ import { Textarea } from 'primeng/textarea';
 import { catchError, firstValueFrom, map, of } from 'rxjs';
 
 import { Api } from '../../core/api/api';
-import { Lot } from '../../core/api/models';
+import { Lot, StockResponse } from '../../core/api/models';
 import { Session } from '../../core/auth/session';
 import { PriceComponent } from '../../ui/price';
 import { IconComponent } from '../../ui/icon';
@@ -18,6 +18,7 @@ import { CheckboxComponent } from '../../ui/checkbox';
 import { DateComponent } from '../../ui/date';
 import { DIALOG_PARTS, DialogRef, dialogData } from '../../ui/dialog';
 import { FIELD } from '../../ui/field';
+import { MoreRows, MoreRowsComponent } from '../../ui/more-rows';
 import { SELECT } from '../../ui/select';
 import { Direction, PricingMode, Proposal, SellerListing, Terms } from './marketplace-models';
 
@@ -51,7 +52,7 @@ export interface CreateListingData {
  * to the buyers until a deal is made, unless it chooses to show its name.
  */
 @Component({
-  imports: [ReactiveFormsModule, TranslocoDirective, ButtonDirective, InputText, Textarea, CheckboxComponent, DateComponent, LotMeasurePipe, ...FIELD, ...SELECT, ...DIALOG_PARTS, PriceComponent, IconComponent],
+  imports: [ReactiveFormsModule, TranslocoDirective, ButtonDirective, InputText, Textarea, CheckboxComponent, DateComponent, LotMeasurePipe, ...FIELD, ...SELECT, ...DIALOG_PARTS, PriceComponent, IconComponent, MoreRowsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <ng-container *transloco="let t">
@@ -66,7 +67,7 @@ export interface CreateListingData {
                 </dw-select>
               </dw-field>
               <dw-field [label]="t('fields.wasteType')">
-                <dw-select formControlName="waste_type" required (valueChange)="picked.set([])">
+                <dw-select formControlName="waste_type" required (valueChange)="picked.set([]); stock.reset()">
                   @for (type of typesInStock(); track type.ulid) { <dw-option [value]="type.ulid" [label]="type.name" /> }
                 </dw-select>
               </dw-field>
@@ -74,12 +75,13 @@ export interface CreateListingData {
             @if (!fromLot && (!editing || editing.status === 'draft')) {
               <fieldset class="dw-span-2 lots">
                 <legend class="dw-label">{{ t('marketplace.lotsToSell') }}</legend>
-                @for (lot of candidates(); track lot.ulid) {
+                @for (lot of stock.rows(); track lot.ulid) {
                   <dw-checkbox [checked]="picked().includes(lot.ulid)" (checkedChange)="toggle(lot.ulid, $event)">
                     <span class="dw-mono">{{ lot.lot_number }}</span> · {{ lot | dwLotMeasure }}
                     @if (lot.composition_label) { <span class="dw-faint"> · {{ lot.composition_label }}</span> }
                   </dw-checkbox>
-                } @empty { <p class="dw-faint">{{ t('marketplace.noLotInStock') }}</p> }
+                } @empty { @if (!stock.loading()) { <p class="dw-faint">{{ t('marketplace.noLotInStock') }}</p> } }
+                <dw-more-rows [list]="stock" />
                 @if (picked().length > 0) { <p class="dw-muted total">{{ t('marketplace.pickedLots', { count: picked().length }) }}</p> }
               </fieldset>
             }
@@ -138,7 +140,6 @@ export class CreateListingDialog {
   protected readonly today = new Date().toISOString().slice(0, 10);
   protected readonly busy = signal(false);
   protected readonly picked = signal<string[]>(this.data.lots ?? []);
-  private readonly stock = signal<Lot[]>([]);
 
   protected readonly form = inject(FormBuilder).nonNullable.group({
     site: [this.data.site ?? this.editing?.site.ulid ?? this.sites[0]?.ulid ?? '', Validators.required],
@@ -153,48 +154,54 @@ export class CreateListingDialog {
     closes_at: [this.editing?.closes_at?.slice(0, 10) ?? ''],
     show_seller: [this.editing?.show_seller ?? false],
   });
-  private readonly chosen = toSignal(this.form.valueChanges, { initialValue: this.form.getRawValue() });
   /** B-01: opened from one lot — its site, type and lot are known and not asked again. */
   protected readonly fromLot = !this.editing && (this.data.lots?.length ?? 0) > 0 && !!this.data.site;
 
   /** The waste types that have lots in stock on the site: a listing offers one type. */
-  protected readonly typesInStock = computed(() => {
-    const seen = new Map<string, { ulid: string; name: string }>();
-    this.stock().forEach((lot) => lot.waste_type && seen.set(lot.waste_type.ulid, { ulid: lot.waste_type.ulid, name: lot.waste_type.name }));
-
-    return [...seen.values()];
-  });
-  /** Lots of the chosen type still in stock; when editing a draft, its own lots are among them. */
-  protected readonly candidates = computed(() => this.stock().filter((lot) => lot.waste_type?.ulid === (this.chosen().waste_type || this.typesInStock()[0]?.ulid)));
+  protected readonly typesInStock = signal<{ ulid: string; name: string }[]>([]);
+  /** Lots of the chosen type still in stock, a hundred at a time; when editing a draft, its own lots are among them. */
+  protected readonly stock = new MoreRows<Lot>(
+    (page) => this.api.list<Lot>('lots', { filter: { site: this.form.controls.site.value, waste_type: this.form.controls.waste_type.value || null, status: ['created', 'stored'] }, per_page: 100, page, sort: '-generated_at' }),
+    (lots, page) => {
+      // B-01: a title written from the lot, to be corrected if wanted.
+      const own = this.fromLot ? lots.find((lot) => this.data.lots?.includes(lot.ulid)) : undefined;
+      if (own && !this.form.controls.title.value) {
+        const site = this.sites.find((item) => item.ulid === this.form.controls.site.value)?.name ?? '';
+        const kg = own.net_weight_kg === null ? '' : ` ${Number(own.net_weight_kg) >= 1000 ? `${(Number(own.net_weight_kg) / 1000).toLocaleString()} t` : `${Number(own.net_weight_kg).toLocaleString()} kg`}`;
+        this.form.controls.title.setValue(`${own.waste_type?.name ?? ''}${kg}${site ? ` — ${site}` : ''}`);
+      }
+      if (this.editing) {
+        // The lots of the draft, by their numbers: read page after page until each is found, so saving keeps them all.
+        const own = this.editing.lots ?? [];
+        const found = lots.filter((lot) => own.some((item) => item.lot_number === lot.lot_number)).map((lot) => lot.ulid);
+        this.picked.update((list) => (page === 1 ? found : [...new Set([...list, ...found])]));
+        if (this.picked().length < own.length && this.stock.remaining() > 0) {
+          this.stock.more();
+        }
+      }
+    },
+  );
 
   constructor() {
     this.loadLots();
   }
 
+  /** Another site: its types in stock, the first one chosen unless one is given, then its lots. */
   protected loadLots(): void {
     const site = this.form.controls.site.value;
     if (!site) {
       return;
     }
-    this.api.list<Lot>('lots', { filter: { site, status: ['created', 'stored'] }, per_page: 100, sort: '-generated_at' })
-      .pipe(map((page) => page.data), catchError(() => of([] as Lot[])))
-      .subscribe((lots) => {
-        this.stock.set(lots);
-        // B-01: a title written from the lot, to be corrected if wanted.
-        const own = this.fromLot ? lots.find((lot) => this.data.lots?.includes(lot.ulid)) : undefined;
-        if (own && !this.form.controls.title.value) {
-          const site = this.sites.find((item) => item.ulid === this.form.controls.site.value)?.name ?? '';
-          const kg = own.net_weight_kg === null ? '' : ` ${Number(own.net_weight_kg) >= 1000 ? `${(Number(own.net_weight_kg) / 1000).toLocaleString()} t` : `${Number(own.net_weight_kg).toLocaleString()} kg`}`;
-          this.form.controls.title.setValue(`${own.waste_type?.name ?? ''}${kg}${site ? ` — ${site}` : ''}`);
-        }
-        if (!this.form.controls.waste_type.value && lots[0]?.waste_type) {
-          this.form.controls.waste_type.setValue(lots[0].waste_type.ulid);
-        }
-        if (this.editing) {
-          // The lots of the draft, by their numbers.
-          this.picked.set(lots.filter((lot) => this.editing?.lots?.some((own) => own.lot_number === lot.lot_number)).map((lot) => lot.ulid));
-        }
-      });
+    this.api.raw<StockResponse>('stock', { filter: { site } }).pipe(map((stock) => stock.data), catchError(() => of([] as StockResponse['data']))).subscribe((rows) => {
+      const types = new Map<string, { ulid: string; name: string }>();
+      rows.forEach((row) => types.set(row.waste_type, { ulid: row.waste_type, name: row.waste_type_name }));
+      this.typesInStock.set([...types.values()]);
+      const chosen = this.form.controls.waste_type.value;
+      if (!this.editing && !this.fromLot && (!chosen || !types.has(chosen))) {
+        this.form.controls.waste_type.setValue(this.typesInStock()[0]?.ulid ?? '');
+      }
+      this.stock.reset();
+    });
   }
 
   protected toggle(ulid: string, checked: boolean): void {

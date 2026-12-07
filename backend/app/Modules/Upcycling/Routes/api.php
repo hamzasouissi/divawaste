@@ -75,9 +75,12 @@ Route::middleware(['auth:sanctum', 'tenant'])->prefix('upcycling')->group(functi
 
     Route::get('articles', function (Request $request, UpcyclingData $data) use ($view, $like, $page, $paged) {
         $view($request);
+        // `ids[]`: only these (a picker shows the choice it already holds).
+        $ids = array_filter((array) $request->input('ids', []), 'is_string');
 
         return $paged(Article::query()->where('kind', 'upcycled')
-            ->when(! $request->boolean('with_inactive'), fn (Builder $query) => $query->where('is_active', true))
+            ->when($ids, fn (Builder $query) => $query->whereIn('ulid', array_map('strtoupper', array_slice(array_values($ids), 0, 200))))
+            ->when(! $request->boolean('with_inactive') && ! $ids, fn (Builder $query) => $query->where('is_active', true))
             ->when($request->string('search')->toString(), fn (Builder $query, string $value) => $query->where(fn (Builder $q) => $q->where('name', 'like', $like($value))->orWhere('reference', 'like', $like($value))))
             ->orderBy('reference')->paginate($page($request)), fn (Article $article) => $data->article($article));
     })->name('upcycling.articles.index');

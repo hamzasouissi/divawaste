@@ -7,6 +7,7 @@ use App\Modules\Common\Exceptions\BusinessRuleViolation;
 use App\Modules\Common\Models\StoredFile;
 use App\Modules\Common\Support\FileStorage;
 use App\Modules\Common\Support\Measure;
+use App\Modules\Common\Support\Pages;
 use App\Modules\Common\Support\ReferenceCodes;
 use App\Modules\Notifications\Actions\NotifyUsers;
 use App\Modules\Pickups\Support\ProviderRequirements;
@@ -57,10 +58,11 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () use ($accredita
             'filter.hazardous' => ['nullable', 'boolean'],
         ])['filter'] ?? [];
 
-        return ['data' => $directory->list($context->companyId(), [
+        // Ordered by how well each provider fits, worked out once read: then a page sent.
+        return Pages::of(collect($directory->list($context->companyId(), [
             'search' => $input['search'] ?? null, 'channel' => $input['channel'] ?? null,
             'partners_only' => (bool) ($input['partners_only'] ?? false), 'hazardous' => (bool) ($input['hazardous'] ?? false),
-        ])];
+        ]))->values(), $request);
     })->name('providers.directory');
 
     // The accreditation document itself, for an industrial checking a published provider.
@@ -188,9 +190,12 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () use ($accredita
     Route::get('external-partners', function (Request $request) use ($allow, $partnerData) {
         $allow($request, 'providers.view');
 
-        return ['data' => array_map($partnerData, ExternalPartner::query()
+        $page = ExternalPartner::query()
             ->when(! $request->boolean('with_inactive'), fn ($query) => $query->where('is_active', true))
-            ->orderBy('legal_name')->get()->all())];
+            ->orderBy('legal_name')->paginate(min((int) $request->integer('per_page', 25), 200));
+
+        return ['data' => array_map($partnerData, $page->items()),
+            'meta' => ['current_page' => $page->currentPage(), 'per_page' => $page->perPage(), 'total' => $page->total(), 'last_page' => $page->lastPage()]];
     })->name('external-partners.index');
 
     Route::post('external-partners', function (Request $request) use ($allow, $partnerData, $partnerAttributes) {

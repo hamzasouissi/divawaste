@@ -23,6 +23,7 @@ import { IconComponent } from '../../ui/icon';
 import { LimitsComponent } from '../../ui/limits';
 import { PageHeaderComponent, StatusComponent } from '../../ui/page';
 import { SELECT } from '../../ui/select';
+import { MoreRows, MoreRowsComponent } from '../../ui/more-rows';
 import { StateComponent } from '../../ui/state';
 import { HelpComponent } from '../../ui/help';
 
@@ -269,7 +270,7 @@ export class AuthorizationDialog {
  * pickups have used and what is left; a pickup of a waste type that needs one is refused when nothing covers it.
  */
 @Component({
-  imports: [HelpComponent, TranslocoDirective, PageHeaderComponent, StatusComponent, StateComponent, ButtonDirective, IconComponent, DatePipe, KgPipe, CodePipe, LimitsComponent],
+  imports: [HelpComponent, TranslocoDirective, PageHeaderComponent, StatusComponent, StateComponent, ButtonDirective, IconComponent, DatePipe, KgPipe, CodePipe, LimitsComponent, MoreRowsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <ng-container *transloco="let t">
@@ -278,7 +279,7 @@ export class AuthorizationDialog {
       </dw-page-header>
       <dw-help topic="authorizations" />
 
-      <dw-state [loading]="loading()" [error]="error()" [empty]="rows().length === 0" icon="verified" [emptyTitle]="t('authorizations.emptyTitle')" [emptyHint]="t('authorizations.emptyHint')" (retry)="load()">
+      <dw-state [loading]="list.loading() && rows().length === 0" [error]="rows().length === 0 ? list.error() : null" [empty]="rows().length === 0" icon="verified" [emptyTitle]="t('authorizations.emptyTitle')" [emptyHint]="t('authorizations.emptyHint')" (retry)="load()">
         <div class="dw-panel">
           <table class="dw-table">
             <thead><tr><th>{{ t('authorizations.reference') }}</th><th>{{ t('fields.wasteType') }}</th><th>{{ t('authorizations.period') }}</th><th>{{ t('authorizations.quantity') }}</th><th>{{ t('authorizations.used') }}</th><th>{{ t('fields.status') }}</th><th></th></tr></thead>
@@ -307,6 +308,7 @@ export class AuthorizationDialog {
               }
             </tbody>
           </table>
+          <dw-more-rows [list]="list" [step]="50" />
         </div>
       </dw-state>
     </ng-container>
@@ -326,9 +328,9 @@ export class AuthorizationsPage {
   private readonly toast = inject(Toast);
 
   protected readonly canManage = inject(Session).can('waste_types.manage');
-  protected readonly rows = signal<WasteAuthorization[]>([]);
-  protected readonly loading = signal(true);
-  protected readonly error = signal<unknown>(null);
+  /** The latest first, fifty at a time. */
+  protected readonly list = new MoreRows<WasteAuthorization>((page) => this.api.list<WasteAuthorization>('waste-authorizations', { per_page: 50, page }));
+  protected readonly rows = this.list.rows;
 
   constructor() {
     this.load();
@@ -351,17 +353,6 @@ export class AuthorizationsPage {
   }
 
   protected load(): void {
-    this.loading.set(true);
-    this.error.set(null);
-    this.api.get<WasteAuthorization[]>('waste-authorizations').subscribe({
-      next: (rows) => {
-        this.rows.set(rows);
-        this.loading.set(false);
-      },
-      error: (error: unknown) => {
-        this.error.set(error);
-        this.loading.set(false);
-      },
-    });
+    this.list.reset();
   }
 }

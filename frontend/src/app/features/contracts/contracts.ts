@@ -16,6 +16,7 @@ import { Toast } from '../../core/feedback/toast';
 import { DatePipe, KgPipe, MoneyPipe } from '../../core/format/pipes';
 import { Confirm } from '../../ui/confirm';
 import { Column, TABLE } from '../../ui/data-table';
+import { ListStore } from '../../ui/list-store';
 import { DateComponent } from '../../ui/date';
 import { DIALOG_PARTS, DialogRef, Dialogs, dialogData } from '../../ui/dialog';
 import { FIELD } from '../../ui/field';
@@ -291,8 +292,8 @@ export class ContractDialog {
   protected readonly currency = this.editing?.currency_code ?? this.session.company()?.currency_code ?? 'TND';
   protected readonly busy = signal(false);
   protected readonly types = toSignal(inject(ReferenceData).wasteTypes(), { initialValue: [] });
-  protected readonly providers = toSignal(this.api.get<DirectoryProvider[]>('providers/directory').pipe(catchError(() => of([] as DirectoryProvider[]))), { initialValue: [] });
-  protected readonly partners = toSignal(this.api.get<ExternalPartner[]>('external-partners').pipe(catchError(() => of([] as ExternalPartner[]))), { initialValue: [] });
+  protected readonly providers = toSignal(this.api.all<DirectoryProvider>('providers/directory').pipe(catchError(() => of([] as DirectoryProvider[]))), { initialValue: [] });
+  protected readonly partners = toSignal(this.api.all<ExternalPartner>('external-partners').pipe(catchError(() => of([] as ExternalPartner[]))), { initialValue: [] });
   protected readonly days = signal<string[]>(this.editing?.weekdays ?? []);
   protected readonly frequency = signal<Frequency>(this.editing?.frequency ?? 'on_demand');
   protected readonly regimes = ['weight', 'flat', 'both'] as const;
@@ -457,8 +458,9 @@ export class ContractDialog {
             @for (value of states; track value) { <dw-option [value]="value" [label]="t('status.contract.' + value)" /> }
           </dw-select>
         </dw-filter-bar>
-        <dw-data-table [columns]="columns" [rows]="rows()" [loading]="loading()" [error]="error()" [clickable]="true" emptyIcon="contract"
-          [emptyTitle]="t('contracts.emptyTitle')" [emptyHint]="t(provider ? 'contracts.providerEmptyHint' : 'contracts.emptyHint')" (rowClick)="open($event)" (retry)="load()">
+        <dw-data-table [columns]="columns" [rows]="list.rows()" [loading]="list.loading()" [error]="list.error()" [total]="list.total()" [pageIndex]="list.page() - 1"
+          [pageSize]="list.perPage()" [clickable]="true" emptyIcon="contract" [emptyTitle]="t('contracts.emptyTitle')" [emptyHint]="t(provider ? 'contracts.providerEmptyHint' : 'contracts.emptyHint')"
+          (page)="list.setPage($event.pageIndex + 1, $event.pageSize)" (rowClick)="open($event)" (retry)="list.reload()">
           <ng-template dwCell="number" let-c><span class="dw-mono">{{ c.contract_number }}</span>@if (c.reference) { <div class="dw-faint">{{ c.reference }}</div> }</ng-template>
           <ng-template dwCell="party" let-c>{{ provider ? c.company?.legal_name : c.party?.legal_name }}<div class="dw-faint">{{ c.title }}</div></ng-template>
           <ng-template dwCell="role" let-c>{{ t('contracts.roles.' + c.party_role) }}</ng-template>
@@ -476,7 +478,7 @@ export class ContractDialog {
   `,
   styles: '.late { color: var(--dw-danger); font-weight: 600; font-size: 12px; }',
 })
-export class ContractsPage implements OnInit {
+export class ContractsPage {
   private readonly api = inject(Api);
   private readonly router = inject(Router);
   private readonly dialog = inject(Dialogs);
@@ -486,9 +488,7 @@ export class ContractsPage implements OnInit {
   protected readonly canManage = !this.provider && this.session.can('contracts.manage');
   protected readonly states: State[] = ['active', 'upcoming', 'draft', 'expired', 'terminated'];
   protected readonly state = signal<State[]>([]);
-  protected readonly rows = signal<Contract[]>([]);
-  protected readonly loading = signal(true);
-  protected readonly error = signal<unknown>(null);
+  protected readonly list = new ListStore<Contract>((query) => this.api.list<Contract>('contracts', { page: query['page'], per_page: query['per_page'], filter: { state: this.state() } }));
   protected readonly columns: Column<Contract>[] = [
     { key: 'number', header: 'contracts.number' },
     { key: 'party', header: this.provider ? 'pickups.client' : 'contracts.party' },
@@ -499,17 +499,9 @@ export class ContractsPage implements OnInit {
     { key: 'state', header: 'fields.status' },
   ];
 
-  ngOnInit(): void {
-    this.load();
-  }
-
+  /** Another state: from the first page. */
   protected load(): void {
-    this.loading.set(true);
-    this.error.set(null);
-    this.api.get<Contract[]>('contracts', { filter: { state: this.state() } }).subscribe({
-      next: (rows) => { this.rows.set(rows); this.loading.set(false); },
-      error: (error: unknown) => { this.error.set(error); this.loading.set(false); },
-    });
+    this.list.setPage(1, this.list.perPage());
   }
 
   protected open(contract: Contract): void {

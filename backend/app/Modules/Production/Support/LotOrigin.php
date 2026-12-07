@@ -8,6 +8,8 @@ use App\Modules\Production\Models\RawMaterial;
 use App\Modules\Tenancy\Rules\TenantExists;
 use App\Modules\Tenancy\TenantContext;
 use App\Modules\Waste\Models\WasteLot;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -156,28 +158,63 @@ final class LotOrigin
 
     /**
      * The manufacturing orders a lot can be attached to: not finished, and either without stages or with one on a
-     * site the user may work on. Only what is needed to choose one — no client, no quantities.
+     * site the user may work on. Only what is needed to choose one — no client, no quantities. In progress first,
+     * then the latest.
+     *
+     * @param  list<int>|null  $siteIds  null = every site
+     * @param  bool  $open  false: finished ones too (the order a lot already names)
+     */
+    public function openOrdersQuery(?array $siteIds, bool $open = true): Builder
+    {
+        return DB::table('production_orders as o')->join('articles as a', 'a.id', '=', 'o.article_id')
+            ->where('o.company_id', $this->context->companyId())->when($open, fn ($query) => $query->whereIn('o.status', ['planned', 'in_progress']))
+            ->when($siteIds !== null, fn ($query) => $query->where(fn ($q) => $q
+                ->whereNotExists(fn ($sub) => $sub->from('production_order_steps as s')->whereColumn('s.production_order_id', 'o.id'))
+                ->orWhereExists(fn ($sub) => $sub->from('production_order_steps as s')->whereColumn('s.production_order_id', 'o.id')->whereIn('s.site_id', $siteIds))))
+            ->orderByRaw("o.status = 'in_progress' desc")->orderByDesc('o.id')
+            ->select(['o.id', 'o.ulid', 'o.order_number', 'o.article_id', 'a.reference', 'a.name']);
+    }
+
+    /**
+     * The open orders of the workshop application, which keeps them to work without a network: the latest 300.
      *
      * @param  list<int>|null  $siteIds  null = every site
      * @return list<array<string, mixed>>
      */
     public function openOrders(?array $siteIds): array
     {
-        $orders = DB::table('production_orders as o')->join('articles as a', 'a.id', '=', 'o.article_id')
-            ->where('o.company_id', $this->context->companyId())->whereIn('o.status', ['planned', 'in_progress'])
-            ->when($siteIds !== null, fn ($query) => $query->where(fn ($q) => $q
-                ->whereNotExists(fn ($sub) => $sub->from('production_order_steps as s')->whereColumn('s.production_order_id', 'o.id'))
-                ->orWhereExists(fn ($sub) => $sub->from('production_order_steps as s')->whereColumn('s.production_order_id', 'o.id')->whereIn('s.site_id', $siteIds))))
-            ->orderByRaw("o.status = 'in_progress' desc")->orderByDesc('o.id')->limit(300)
-            ->get(['o.id', 'o.ulid', 'o.order_number', 'a.reference', 'a.name']);
-        $steps = DB::table('production_order_steps as s')->join('production_steps as p', 'p.id', '=', 's.production_step_id')->join('sites', 'sites.id', '=', 's.site_id')
-            ->whereIn('s.production_order_id', $orders->pluck('id'))->orderBy('s.sequence')->get(['s.production_order_id', 'p.code', 'sites.ulid as site'])->groupBy('production_order_id');
+        return $this->presentOpenOrders($this->openOrdersQuery($siteIds)->limit(300)->get());
+    }
 
-        return $orders->map(fn ($order) => [
-            'ulid' => $order->ulid, 'order_number' => $order->order_number, 'article' => ['reference' => $order->reference, 'name' => $order->name],
-            'steps' => ($steps[$order->id] ?? collect())->map(fn ($step) => ['step' => $step->code, 'site' => $step->site])->values(),
-            'materials' => DB::table('raw_materials')->whereIn('id', $this->materialsOf((int) $order->id))->orderBy('reference')->get(['ulid', 'reference', 'name'])->map(fn ($row) => (array) $row),
-        ])->all();
+    /**
+     * Each order with its stages (and their sites) and the materials it works with: what it consumed, or else what
+     * its article is expected to consume. A few queries for the whole page, whatever its size.
+     *
+     * @param  Collection<int, object>  $orders
+     * @return list<array<string, mixed>>
+     */
+    public function presentOpenOrders(Collection $orders): array
+    {
+        $ids = $orders->pluck('id')->all();
+        $steps = DB::table('production_order_steps as s')->join('production_steps as p', 'p.id', '=', 's.production_step_id')->join('sites', 'sites.id', '=', 's.site_id')
+            ->whereIn('s.production_order_id', $ids)->orderBy('s.sequence')->get(['s.production_order_id', 'p.code', 'sites.ulid as site'])->groupBy('production_order_id');
+        $consumed = DB::table('production_order_consumptions')->whereIn('production_order_id', $ids)->distinct()
+            ->get(['production_order_id', 'raw_material_id'])->groupBy('production_order_id');
+        $planned = DB::table('article_materials')->whereIn('article_id', $orders->pluck('article_id')->unique()->all())
+            ->get(['article_id', 'raw_material_id'])->groupBy('article_id');
+        $materialIds = $consumed->flatten(1)->merge($planned->flatten(1))->pluck('raw_material_id')->unique()->all();
+        $materials = DB::table('raw_materials')->whereIn('id', $materialIds)->get(['id', 'ulid', 'reference', 'name'])->keyBy('id');
+
+        return $orders->map(function ($order) use ($steps, $consumed, $planned, $materials) {
+            $used = ($consumed[$order->id] ?? null)?->pluck('raw_material_id') ?? ($planned[$order->article_id] ?? collect())->pluck('raw_material_id');
+
+            return [
+                'ulid' => $order->ulid, 'order_number' => $order->order_number, 'article' => ['reference' => $order->reference, 'name' => $order->name],
+                'steps' => ($steps[$order->id] ?? collect())->map(fn ($step) => ['step' => $step->code, 'site' => $step->site])->values(),
+                'materials' => $used->unique()->map(fn ($id) => $materials[$id] ?? null)->filter()->sortBy('reference')
+                    ->map(fn ($row) => ['ulid' => $row->ulid, 'reference' => $row->reference, 'name' => $row->name])->values(),
+            ];
+        })->values()->all();
     }
 
     /**

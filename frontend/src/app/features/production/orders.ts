@@ -1,5 +1,5 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
-import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router } from '@angular/router';
 import { TranslocoDirective } from '@jsverse/transloco';
@@ -22,7 +22,7 @@ import { ListStore } from '../../ui/list-store';
 import { PageHeaderComponent, StatusComponent } from '../../ui/page';
 import { SearchComponent } from '../../ui/search';
 import { SELECT } from '../../ui/select';
-import { AMOUNT, CustomerOrder, DECIMAL, ManufacturingOrder, OfStatus, OrderStatus, ProductionLists, blankToNull, decimal } from './production-data';
+import { AMOUNT, Article, CustomerOrder, DECIMAL, ManufacturingOrder, OfStatus, OrderStatus, ProductionLists, articleLabel, blankToNull, customerOrderLabel, decimal, partyLabel } from './production-data';
 import { HelpComponent } from '../../ui/help';
 
 const ORDER_STATUSES: OrderStatus[] = ['open', 'in_progress', 'completed', 'cancelled'];
@@ -47,9 +47,7 @@ const tone = (status: string): string => (status === 'completed' ? 'approved' : 
           <div class="dw-form">
             <dw-field [label]="t('production.orders.number')"><input pInputText formControlName="order_number" maxlength="60" required /></dw-field>
             <dw-field [label]="t('production.clients.one')">
-              <dw-select formControlName="client" required>
-                @for (client of clients(); track client.ulid) { <dw-option [value]="client.ulid" [label]="client.name" /> }
-              </dw-select>
+              <dw-lookup formControlName="client" path="production/clients" [label]="partyLabel" />
             </dw-field>
             <dw-field [label]="t('production.orders.orderedOn')"><dw-date formControlName="ordered_on" /></dw-field>
             <dw-field [label]="t('production.orders.dueOn')"><dw-date formControlName="due_on" /></dw-field>
@@ -60,9 +58,9 @@ const tone = (status: string): string => (status === 'completed' ? 'approved' : 
               <h3 class="dw-h3">{{ t('production.orders.lines') }}</h3>
               @for (line of lines.controls; track line; let i = $index) {
                 <div class="line" [class.priced]="money" [formGroup]="line">
-                  <dw-select formControlName="article" [ariaLabel]="t('production.articles.one')" [placeholder]="t('production.articles.one')">
-                    @for (article of articles(); track article.ulid) { <dw-option [value]="article.ulid" [label]="article.reference + ' — ' + article.name" [disabled]="taken(article.ulid, i)" /> }
-                  </dw-select>
+                  <!-- A client order can sell any article, those made from waste included. -->
+                  <dw-lookup formControlName="article" path="production/articles" [query]="{ kind: 'all' }" [label]="articleLabel" [disable]="takenBy(i)"
+                    [ariaLabel]="t('production.articles.one')" [placeholder]="t('production.articles.one')" />
                   <input pInputText type="number" formControlName="quantity" min="1" [placeholder]="t('fields.quantity')" [attr.aria-label]="t('fields.quantity')" />
                   @if (money) { <input pInputText formControlName="unit_price" inputmode="decimal" [placeholder]="t('production.orders.unitPrice')" [attr.aria-label]="t('production.orders.unitPrice')" /> }
                   <button pButton text rounded severity="secondary" class="dw-icon-btn" type="button" (click)="lines.removeAt(i)" [attr.aria-label]="t('common.remove')" [title]="t('common.remove')"><dw-icon>close</dw-icon></button>
@@ -92,12 +90,10 @@ export class OrderDialog {
   private readonly toast = inject(Toast);
   private readonly ref = inject(DialogRef);
   private readonly fb = inject(FormBuilder);
-  private readonly lists = inject(ProductionLists);
 
   protected readonly statuses = ORDER_STATUSES;
-  protected readonly clients = toSignal(this.lists.clients(), { initialValue: [] });
-  // A client order can sell any article, those made from waste included.
-  protected readonly articles = toSignal(this.lists.articles('all'), { initialValue: [] });
+  protected readonly partyLabel = partyLabel;
+  protected readonly articleLabel = articleLabel;
   protected readonly busy = signal(false);
   protected readonly money = inject(Session).can('production.finance.view');
   protected readonly lines = this.fb.array((this.data?.lines ?? []).map((line) => this.line(line.article, line.quantity, line.unit_price ? String(+line.unit_price) : '')));
@@ -120,8 +116,16 @@ export class OrderDialog {
     this.lines.push(this.line());
   }
 
-  protected taken(ulid: string, index: number): boolean {
-    return this.lines.controls.some((line, i) => i !== index && line.value.article === ulid);
+  /** An article already on another line of the order cannot be chosen twice. */
+  private readonly takers = new Map<number, (article: Article) => boolean>();
+  protected takenBy(index: number): (article: Article) => boolean {
+    let taker = this.takers.get(index);
+    if (!taker) {
+      taker = (article) => this.lines.controls.some((line, i) => i !== index && line.value.article === article.ulid);
+      this.takers.set(index, taker);
+    }
+
+    return taker;
   }
 
   protected async submit(): Promise<void> {
@@ -230,15 +234,12 @@ export class OrdersPage {
               <dw-select formControlName="status">@for (status of statuses; track status) { <dw-option [value]="status" [label]="t('production.ofStatus.' + status)" /> }</dw-select>
             </dw-field>
             <dw-field [label]="t('production.orders.one')">
-              <dw-select formControlName="customer_order">
-                <dw-option value="" [label]="t('production.of.noOrder')" />
-                @for (order of orders(); track order.ulid) { <dw-option [value]="order.ulid" [label]="order.order_number + ' — ' + (order.client?.name ?? '')" /> }
-              </dw-select>
+              <dw-lookup formControlName="customer_order" path="production/orders" [label]="orderLabel" [placeholder]="t('production.of.noOrder')" clearable
+                (picked)="pickOrder($event)" />
             </dw-field>
             <dw-field [label]="t('production.articles.one')">
-              <dw-select formControlName="article" required>
-                @for (article of offered(); track article.ulid) { <dw-option [value]="article.ulid" [label]="article.reference + ' — ' + article.name" /> }
-              </dw-select>
+              <!-- For an order, only the articles of that order; otherwise any article. -->
+              <dw-lookup formControlName="article" path="production/articles" [query]="articleQuery()" [label]="articleLabel" />
             </dw-field>
             <dw-field [label]="t('production.of.planned')">
               <input pInputText type="number" formControlName="quantity_planned" min="1" required [readonly]="sized" />
@@ -292,12 +293,12 @@ export class ManufacturingOrderDialog {
   private readonly ref = inject(DialogRef);
   private readonly fb = inject(FormBuilder);
   private readonly lists = inject(ProductionLists);
-  private readonly destroyRef = inject(DestroyRef);
 
   protected readonly statuses = OF_STATUSES;
   protected readonly sites = inject(Session).sitesFor('sites.view');
-  protected readonly orders = toSignal(this.lists.orders(), { initialValue: [] });
-  private readonly articles = toSignal(this.lists.articles(), { initialValue: [] });
+  protected readonly orderLabel = customerOrderLabel;
+  protected readonly articleLabel = articleLabel;
+  private readonly order = signal<CustomerOrder | null>(null);
   protected readonly stepOptions = toSignal(this.lists.steps(), { initialValue: [] });
   /** An OF with pieces by size plans their total: its sizes are changed on its page. */
   protected readonly sized = (this.data?.sizes ?? []).some((line) => line.quantity > 0);
@@ -315,12 +316,11 @@ export class ManufacturingOrderDialog {
     notes: [this.data?.notes ?? ''],
     steps: this.steps,
   });
-  private readonly chosenOrder = toSignal(this.form.controls.customer_order.valueChanges, { initialValue: this.form.controls.customer_order.value });
   /** For an order, only the articles of that order; otherwise any article. */
-  protected readonly offered = computed(() => {
-    const order = this.orders().find((item) => item.ulid === this.chosenOrder());
+  protected readonly articleQuery = computed(() => {
+    const order = this.order();
 
-    return order ? this.articles().filter((article) => order.lines.some((line) => line.article === article.ulid)) : this.articles();
+    return order ? { kind: 'all', ids: order.lines.map((line) => line.article) } : {};
   });
 
   private step(step = '', site = '', pieces: number | null = null): FormGroup {
@@ -335,14 +335,12 @@ export class ManufacturingOrderDialog {
     return this.steps.controls.some((line, i) => i !== index && line.value.step === code);
   }
 
-  constructor() {
-    // The article must be one of the chosen order: when the user changes the order, a choice that no longer fits is cleared.
-    this.form.controls.customer_order.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((order) => {
-      const lines = this.orders().find((item) => item.ulid === order)?.lines;
-      if (lines && !lines.some((line) => line.article === this.form.controls.article.value)) {
-        this.form.controls.article.setValue('');
-      }
-    });
+  /** The article must be one of the chosen order: when the user changes the order, a choice that no longer fits is cleared. */
+  protected pickOrder(order: CustomerOrder | null): void {
+    this.order.set(order);
+    if (order && !order.lines.some((line) => line.article === this.form.controls.article.value)) {
+      this.form.controls.article.setValue('');
+    }
   }
 
   protected async submit(): Promise<void> {

@@ -1,16 +1,15 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { TranslocoDirective } from '@jsverse/transloco';
-import { catchError, map, of, startWith, switchMap } from 'rxjs';
+import { map, startWith, switchMap } from 'rxjs';
 import { InputText } from 'primeng/inputtext';
 
-import { Api } from '../../core/api/api';
 import { Session } from '../../core/auth/session';
 import { MoneyPipe } from '../../core/format/pipes';
 import { FIELD } from '../../ui/field';
 import { SELECT } from '../../ui/select';
-import { RawMaterial } from '../production/production-data';
+import { RawMaterial, materialLabel } from '../production/production-data';
 
 /** The units a quantity of raw material is counted in (the API accepts the same). */
 export const MATERIAL_UNITS = ['m', 'kg', 'piece', 'm2', 'ft2', 'in2', 'cm2', 'l'] as const;
@@ -70,6 +69,9 @@ export function lotMaterialValue(form: LotMaterialForm, priced: boolean): Record
   };
 }
 
+/** An open manufacturing order as a choice names it: its number, then its article. */
+export const orderLabel = (order: { order_number: string; article: { reference: string } }): string => `${order.order_number} — ${order.article.reference}`;
+
 function trimZeros(value: string): string {
   return value.includes('.') ? value.replace(/0+$/, '').replace(/\.$/, '') : value;
 }
@@ -86,12 +88,8 @@ function trimZeros(value: string): string {
   template: `
     <ng-container *transloco="let t" [formGroup]="form()">
       <dw-field class="dw-span-2" [label]="t('lots.rawMaterial')">
-        <dw-select formControlName="raw_material" [placeholder]="t('lots.materialPick')" clearable>
-          <dw-option [value]="null" [label]="fallback() ? t('lots.materialOfOrder') : t('lots.noMaterial')" />
-          @for (material of choices(); track material.ulid) {
-            <dw-option [value]="material.ulid" [label]="material.reference + ' — ' + material.name + (preferred().includes(material.ulid) ? ' ★' : '')" />
-          }
-        </dw-select>
+        <dw-lookup formControlName="raw_material" path="production/materials" [label]="materialLabel" [preferred]="preferred()"
+          [placeholder]="fallback() ? t('lots.materialOfOrder') : t('lots.materialPick')" clearable (picked)="chosen.set($event)" />
         @if (preferred().length > 0) { <small dwHint>{{ t('lots.materialOfOrderHint') }}</small> }
       </dw-field>
       @if (chosen(); as material) {
@@ -133,7 +131,6 @@ function trimZeros(value: string): string {
   styles: ':host { display: contents; } .dw-span-2 { grid-column: 1 / -1; } .total { margin: 0; font-size: 13px; color: var(--dw-ink-2); }',
 })
 export class LotMaterialComponent {
-  private readonly api = inject(Api);
   private readonly session = inject(Session);
 
   readonly form = input.required<LotMaterialForm>();
@@ -143,22 +140,12 @@ export class LotMaterialComponent {
   readonly fallback = input(false);
   protected readonly priced = computed(() => this.session.can('production.finance.view'));
 
-  /** The company's raw materials, with their batches (and prices, for who may see them). */
-  private readonly materials = toSignal(
-    this.api.all<RawMaterial>('production/materials', { with_inactive: true }).pipe(catchError(() => of([] as RawMaterial[]))),
-    { initialValue: [] as RawMaterial[] },
-  );
-  protected readonly choices = computed(() => {
-    const first = this.preferred();
-    // A material no longer in use stays listed for the lot that already names it.
-    const current = this.form().controls.raw_material.value;
-
-    return this.materials().filter((material) => material.is_active || material.ulid === current).sort((a, b) => Number(first.includes(b.ulid)) - Number(first.includes(a.ulid)) || a.reference.localeCompare(b.reference));
-  });
+  protected readonly materialLabel = materialLabel;
   private readonly value = toSignal(
     toObservable(this.form).pipe(switchMap((form) => form.valueChanges.pipe(startWith(form.getRawValue()), map(() => form.getRawValue())))),
   );
-  protected readonly chosen = computed(() => this.materials().find((material) => material.ulid === this.value()?.raw_material) ?? null);
+  /** The chosen material, with its batches (and prices, for who may see them). */
+  protected readonly chosen = signal<RawMaterial | null>(null);
   protected readonly unit = computed(() => this.value()?.material_unit ?? this.chosen()?.unit ?? 'kg');
   protected readonly units = computed(() => unitsFor(this.chosen()?.unit));
   private readonly batch = computed(() => {

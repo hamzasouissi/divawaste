@@ -1,9 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
+import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { FormArray, FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { TranslocoDirective, TranslocoService } from '@jsverse/transloco';
-import { catchError, firstValueFrom, forkJoin, of } from 'rxjs';
+import { catchError, distinctUntilChanged, firstValueFrom, forkJoin, map, of, switchMap } from 'rxjs';
 import { ulid } from 'ulid';
 import { ButtonDirective } from 'primeng/button';
 import { InputText } from 'primeng/inputtext';
@@ -26,7 +26,7 @@ import { SELECT } from '../../ui/select';
 import { zoneMismatch } from '../../ui/zone-fill';
 import { COLOR } from '../../ui/swatch';
 import { CompositionEditorComponent, compositionArray, compositionLine, compositionTotal, compositionValue } from '../../ui/composition';
-import { LotMaterialComponent, lotMaterialForm, lotMaterialValue } from './lot-material';
+import { LotMaterialComponent, lotMaterialForm, lotMaterialValue, orderLabel } from './lot-material';
 
 const DIALOG = [ReactiveFormsModule, TranslocoDirective] as const;
 const WEIGHT = [Validators.required, Validators.min(0), Validators.max(999999), Validators.pattern(/^\d+([.,]\d{1,3})?$/)];
@@ -140,12 +140,10 @@ function writeText(key: string, value: string): void {
               }
               <dw-field [label]="t('lots.grammage')"><input pInputText formControlName="grammage_gsm" inputmode="decimal" /></dw-field>
               @if (session.uses('production')) {
-                @if (orders().length > 0) {
+                @if (hasOrders()) {
                   <dw-field class="dw-span-2" [label]="t('lots.productionOrder')">
-                    <dw-select formControlName="production_order">
-                      <dw-option [value]="null" [label]="t('lots.noProductionOrder')" />
-                      @for (order of orders(); track order.ulid) { <dw-option [value]="order.ulid" [label]="order.order_number + ' — ' + order.article.reference" /> }
-                    </dw-select>
+                    <dw-lookup formControlName="production_order" path="production/open-orders" [query]="{ site: chosen().site }" [label]="orderLabel"
+                      [placeholder]="t('lots.noProductionOrder')" clearable (picked)="order.set($event)" />
                     <small dwHint>{{ t('lots.productionOrderHint') }}</small>
                   </dw-field>
                 }
@@ -247,12 +245,15 @@ export class CreateLotDialog {
   protected readonly compositionTotal = compositionTotal;
 
   protected readonly chosen = toSignal(this.form.valueChanges, { initialValue: this.form.getRawValue() });
-  private readonly openOrders = toSignal(this.api.get<OpenOrder[]>('production/open-orders').pipe(catchError(() => of([] as OpenOrder[]))), { initialValue: [] });
-  /** The manufacturing orders that come to the chosen site (an OF without stages may be anywhere). */
-  protected readonly orders = computed(() => this.openOrders().filter((order) => order.steps.length === 0 || order.steps.some((step) => step.site === this.chosen().site)));
+  /** The chosen site has open manufacturing orders (an OF without stages may be anywhere): the lot may name one. */
+  protected readonly hasOrders = toSignal(toObservable(computed(() => this.chosen().site)).pipe(
+    distinctUntilChanged(),
+    switchMap((site) => (site && this.session.uses('production') ? this.api.list<OpenOrder>('production/open-orders', { site, per_page: 1 }).pipe(map((page) => page.meta.total > 0), catchError(() => of(false))) : of(false)))),
+  { initialValue: false });
+  protected readonly orderLabel = orderLabel;
+  protected readonly order = signal<OpenOrder | null>(null);
   /** The materials of the chosen OF: with a single one, the lot takes it without asking. */
-  protected readonly materials = computed(() => this.openOrders().find((order) => order.ulid === this.chosen().production_order)?.materials ?? []);
-  protected readonly materialUlids = computed(() => this.materials().map((material) => material.ulid));
+  protected readonly materialUlids = computed(() => (this.order()?.materials ?? []).map((material) => material.ulid));
   protected readonly chosenType = computed(() => this.types().find((type) => type.ulid === this.chosen().waste_type));
   /** The defaults of the chosen type, in words, as the lot will take them when nothing is typed. */
   protected readonly typeComposition = computed(() => (this.chosenType()?.default_composition ?? []).map((line) => `${line.material} ${Number(line.pct)} %`).join(' / '));
@@ -401,10 +402,8 @@ export interface LotActionData {
         <div class="dw-dialog-body">
           <p class="dw-muted">{{ t('lots.originHint') }}</p>
           <dw-field [label]="t('lots.productionOrder')">
-            <dw-select formControlName="production_order">
-              <dw-option [value]="null" [label]="t('lots.noProductionOrder')" />
-              @for (order of orders(); track order.ulid) { <dw-option [value]="order.ulid" [label]="order.order_number + ' — ' + order.article.reference" /> }
-            </dw-select>
+            <dw-lookup formControlName="production_order" path="production/open-orders" [label]="orderLabel" [placeholder]="t('lots.noProductionOrder')" clearable
+              (picked)="order.set($event)" />
           </dw-field>
           <dw-field [label]="t('production.of.step')">
             <dw-select formControlName="production_step">
@@ -434,7 +433,6 @@ export class LotOriginDialog {
   private readonly ref = inject(DialogRef);
 
   private readonly origin = this.data.lot.origin ?? null;
-  private readonly openOrders = toSignal(this.api.get<OpenOrder[]>('production/open-orders').pipe(catchError(() => of([] as OpenOrder[]))), { initialValue: [] });
   protected readonly steps = toSignal(this.api.get<{ code: string; name: Record<string, string>; is_active: boolean }[]>('production/steps').pipe(catchError(() => of([]))), { initialValue: [] });
   protected readonly busy = signal(false);
   protected readonly form = inject(FormBuilder).group({
@@ -447,15 +445,10 @@ export class LotOriginDialog {
     material_unit_price: this.data.lot.material_cost?.unit_price,
   });
   protected readonly chosen = toSignal(this.form.valueChanges, { initialValue: this.form.getRawValue() });
-  /** The open orders, and the one the lot already names even if it is finished since. */
-  protected readonly orders = computed(() => {
-    const current = this.origin?.production_order;
-    const open = this.openOrders();
-
-    return current && !open.some((order) => order.ulid === current.ulid)
-      ? [{ ulid: current.ulid, order_number: current.order_number, article: this.origin?.article ?? { reference: '', name: '' }, steps: [], materials: [] } as OpenOrder, ...open] : open;
-  });
-  protected readonly materialUlids = computed(() => (this.openOrders().find((order) => order.ulid === this.chosen().production_order)?.materials ?? []).map((material) => material.ulid));
+  /** The open orders; the one the lot already names shows even if it is finished since. */
+  protected readonly orderLabel = orderLabel;
+  protected readonly order = signal<OpenOrder | null>(null);
+  protected readonly materialUlids = computed(() => (this.order()?.materials ?? []).map((material) => material.ulid));
 
   protected async submit(): Promise<void> {
     if (this.material.invalid) {

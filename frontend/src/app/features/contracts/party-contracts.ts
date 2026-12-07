@@ -35,6 +35,6 @@ export class PartyContracts {
       this.list.set([]);
       return;
     }
-    this.api.get<Contract[]>('contracts').subscribe({ next: (contracts) => this.list.set(contracts), error: () => this.list.set([]) });
+    this.api.all<Contract>('contracts', { filter: { state: ['draft', 'upcoming', 'active'] } }).subscribe({ next: (contracts) => this.list.set(contracts), error: () => this.list.set([]) });
   }
 }

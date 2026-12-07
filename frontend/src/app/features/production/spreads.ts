@@ -1,5 +1,4 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { TranslocoDirective } from '@jsverse/transloco';
 import { firstValueFrom } from 'rxjs';
@@ -14,7 +13,7 @@ import { Locale } from '../../core/i18n/i18n';
 import { IconComponent } from '../../ui/icon';
 import { KpiComponent } from '../../ui/page';
 import { SELECT } from '../../ui/select';
-import { CuttingFabric, CuttingSpread, ManufacturingOrder, ProductionLists, decimal } from './production-data';
+import { CuttingFabric, CuttingSpread, ManufacturingOrder, RawMaterial, decimal, materialLabel } from './production-data';
 
 type Field = 'length_m' | 'layers_planned' | 'layers_done' | 'efficiency_pct' | 'width_cm' | 'grammage_gsm';
 type Row = Record<Field, string>;
@@ -172,9 +171,8 @@ const NEW = 'new:';
 
       @if (canManage()) {
         <div class="other">
-          <dw-select [placeholder]="t('production.cutting.otherFabric')" [value]="''" (valueChange)="addFabric($any($event))" [ariaLabel]="t('production.cutting.otherFabric')">
-            @for (m of others(); track m.ulid) { <dw-option [value]="m.ulid" [label]="m.reference + (m.name && m.name !== m.reference ? ' — ' + m.name : '')" /> }
-          </dw-select>
+          <dw-lookup path="production/materials" [query]="{ unit: 'm' }" [label]="materialLabel" [disable]="listed" [(value)]="other"
+            [placeholder]="t('production.cutting.otherFabric')" [ariaLabel]="t('production.cutting.otherFabric')" (picked)="addFabric($event)" />
           <span class="dw-faint">{{ t('production.cutting.otherHint') }}</span>
         </div>
       }
@@ -261,15 +259,16 @@ export class CuttingComponent {
   /** Fabrics added for this OF that no spread uses yet (an interlining, a lining…). */
   private readonly extra = signal<CuttingFabric[]>([]);
 
-  private readonly materials = toSignal(inject(ProductionLists).materials(), { initialValue: [] });
+  protected readonly materialLabel = materialLabel;
+  /** The fabric being chosen to add: back to nothing once added. */
+  protected readonly other = signal<string | null>(null);
   protected readonly fabrics = computed(() => {
     const listed = this.of().cutting?.fabrics ?? [];
 
     return [...listed, ...this.extra().filter((f) => !listed.some((l) => l.material.ulid === f.material.ulid))];
   });
-  protected readonly others = computed(() => this.materials()
-    .filter((m) => m.unit === 'm' && m.is_active && !this.fabrics().some((f) => f.material.ulid === m.ulid))
-    .sort((a, b) => a.reference.localeCompare(b.reference)));
+  /** A fabric the cutting already lists is not added twice. */
+  protected readonly listed = (m: RawMaterial): boolean => this.fabrics().some((f) => f.material.ulid === m.ulid);
 
   /** The weighed cutting scraps of the OF against the estimate: above is red, below green once every lot is weighed. */
   protected readonly weighed = computed(() => {
@@ -354,11 +353,12 @@ export class CuttingComponent {
     this.forget(NEW + f.material.ulid);
   }
 
-  protected addFabric(ulid: string): void {
-    const m = this.materials().find((item) => item.ulid === ulid);
-    if (!m) {
+  protected addFabric(m: RawMaterial | null): void {
+    if (!m || this.listed(m)) {
       return;
     }
+    const ulid = m.ulid;
+    this.other.set(null);
     this.extra.update((list) => [...list, { material: { ulid: m.ulid, reference: m.reference, name: m.name, width_cm: m.width_cm, grammage_gsm: m.grammage_gsm },
       in_article: false, article_m: null, efficiency_pct: this.session.company()?.cutting_efficiency_pct ?? '80', efficiency_from: 'company', waste_types: [],
       spreads: [], planned: null, done: null, consumed_m: null }]);

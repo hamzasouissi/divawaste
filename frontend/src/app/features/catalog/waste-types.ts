@@ -407,8 +407,8 @@ export class WasteTypesPage {
   }
 
   protected loadMissing(): void {
-    this.api.list<WasteType>('waste-types', { per_page: 100, active_only: true }).subscribe({
-      next: (page) => this.missing.set(page.data.filter((type) => type.regulatory_code_missing)),
+    this.api.all<WasteType>('waste-types', { active_only: true }).subscribe({
+      next: (types) => this.missing.set(types.filter((type) => type.regulatory_code_missing)),
       error: () => undefined,
     });
   }

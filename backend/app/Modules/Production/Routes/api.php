@@ -68,6 +68,9 @@ Route::middleware(['auth:sanctum', 'tenant'])->prefix('production')->group(funct
     /** One answer shape for every list: rows, then the pagination the tables of the application expect. */
     $paged = fn ($paginator, callable $row) => response()->json(['data' => collect($paginator->items())->map($row)->values(),
         'meta' => ['current_page' => $paginator->currentPage(), 'per_page' => $paginator->perPage(), 'total' => $paginator->total(), 'last_page' => $paginator->lastPage()]]);
+    /** `ids[]`: only these rows, whatever the other filters say (a picker shows the choice it already holds). */
+    $only = fn ($query, Request $request, string $column = 'ulid') => $query->when(array_filter((array) $request->input('ids', []), 'is_string'),
+        fn ($q, array $ids) => $q->whereIn($column, array_map('strtoupper', array_slice(array_values($ids), 0, 200))));
 
     /*
      * Clients and suppliers: the same card.
@@ -86,11 +89,11 @@ Route::middleware(['auth:sanctum', 'tenant'])->prefix('production')->group(funct
             'is_active' => ['sometimes', 'boolean'],
         ];
 
-        Route::get($path, function (Request $request) use ($view, $model, $row, $like, $page, $paged) {
+        Route::get($path, function (Request $request) use ($view, $model, $row, $like, $page, $paged, $only) {
             $view($request);
 
-            return $paged($model::query()
-                ->when(! $request->boolean('with_inactive'), fn (Builder $query) => $query->where('is_active', true))
+            return $paged($only($model::query(), $request)
+                ->when(! $request->boolean('with_inactive') && ! $request->filled('ids'), fn (Builder $query) => $query->where('is_active', true))
                 ->when($request->string('search')->toString(), fn (Builder $query, string $value) => $query->where(fn (Builder $q) => $q->where('name', 'like', $like($value))->orWhere('code', 'like', $like($value))))
                 ->orderBy('name')->paginate($page($request)), $row);
         })->name("production.{$path}.index");
@@ -224,13 +227,15 @@ Route::middleware(['auth:sanctum', 'tenant'])->prefix('production')->group(funct
             + (array_key_exists('unit_weight_kg', $input) || $input['unit'] === 'm' ? ['unit_weight_kg' => $input['unit'] === 'm' ? null : $input['unit_weight_kg']] : []);
     };
 
-    Route::get('materials', function (Request $request, ProductionData $data) use ($view, $like, $page, $paged) {
+    Route::get('materials', function (Request $request, ProductionData $data) use ($view, $like, $page, $paged, $only) {
         $view($request);
 
-        return $paged(RawMaterial::query()
-            ->when(! $request->boolean('with_inactive'), fn (Builder $query) => $query->where('is_active', true))
+        return $paged($only(RawMaterial::query(), $request)
+            ->when(! $request->boolean('with_inactive') && ! $request->filled('ids'), fn (Builder $query) => $query->where('is_active', true))
             ->when($request->string('search')->toString(), fn (Builder $query, string $value) => $query->where(fn (Builder $q) => $q->where('name', 'like', $like($value))->orWhere('reference', 'like', $like($value))))
             ->when($request->string('supplier')->toString(), fn (Builder $query, string $value) => $query->whereIn('production_supplier_id', ProductionSupplier::query()->select('id')->where('ulid', strtoupper($value))))
+            // Counted in this unit (`m`: the fabrics a cutting can spread).
+            ->when($request->string('unit')->toString(), fn (Builder $query, string $value) => $query->whereIn('unit_id', DB::table('units')->select('id')->where('code', $value)))
             ->orderBy('reference')->paginate($page($request)), fn (RawMaterial $material) => $data->material($material));
     })->name('production.materials.index');
 
@@ -384,15 +389,15 @@ Route::middleware(['auth:sanctum', 'tenant'])->prefix('production')->group(funct
         });
     };
 
-    Route::get('articles', function (Request $request, ProductionData $data) use ($view, $like, $page, $paged) {
+    Route::get('articles', function (Request $request, ProductionData $data) use ($view, $like, $page, $paged, $only) {
         $view($request);
 
         // The articles of production; those made from waste are listed by the Upcycling module (kind=all: every one).
         $kind = $request->string('kind')->toString() ?: 'standard';
 
-        return $paged(Article::query()
+        return $paged($only(Article::query(), $request)
             ->when($kind !== 'all', fn (Builder $query) => $query->where('kind', $kind === 'upcycled' ? 'upcycled' : 'standard'))
-            ->when(! $request->boolean('with_inactive'), fn (Builder $query) => $query->where('is_active', true))
+            ->when(! $request->boolean('with_inactive') && ! $request->filled('ids'), fn (Builder $query) => $query->where('is_active', true))
             ->when($request->string('search')->toString(), fn (Builder $query, string $value) => $query->where(fn (Builder $q) => $q->where('name', 'like', $like($value))->orWhere('reference', 'like', $like($value))))
             ->when($request->string('client')->toString(), fn (Builder $query, string $value) => $query->whereIn('production_client_id', ProductionClient::query()->select('id')->where('ulid', strtoupper($value))))
             ->orderBy('reference')->paginate($page($request)), fn (Article $article) => $data->article($article));
@@ -456,12 +461,14 @@ Route::middleware(['auth:sanctum', 'tenant'])->prefix('production')->group(funct
         });
     };
 
-    Route::get('orders', function (Request $request, ProductionData $data) use ($view, $like, $page, $paged) {
+    Route::get('orders', function (Request $request, ProductionData $data) use ($view, $like, $page, $paged, $only) {
         $view($request);
 
-        return $paged(CustomerOrder::query()
+        return $paged($only(CustomerOrder::query(), $request)
             ->when($request->string('status')->toString(), fn (Builder $query, string $value) => $query->where('status', $value))
-            ->when($request->string('search')->toString(), fn (Builder $query, string $value) => $query->where('order_number', 'like', $like($value)))
+            // Its number, or its client's name or code.
+            ->when($request->string('search')->toString(), fn (Builder $query, string $value) => $query->where(fn (Builder $q) => $q->where('order_number', 'like', $like($value))
+                ->orWhereIn('production_client_id', ProductionClient::query()->select('id')->where(fn (Builder $c) => $c->where('name', 'like', $like($value))->orWhere('code', 'like', $like($value))))))
             ->when($request->string('client')->toString(), fn (Builder $query, string $value) => $query->whereIn('production_client_id', ProductionClient::query()->select('id')->where('ulid', strtoupper($value))))
             ->orderByDesc('ordered_on')->orderByDesc('id')->paginate($page($request)), fn (CustomerOrder $order) => $data->order($order));
     })->name('production.orders.index');
@@ -648,11 +655,11 @@ Route::middleware(['auth:sanctum', 'tenant'])->prefix('production')->group(funct
         });
     };
 
-    Route::get('manufacturing-orders', function (Request $request, ProductionData $data) use ($view, $like, $page, $paged) {
+    Route::get('manufacturing-orders', function (Request $request, ProductionData $data) use ($view, $like, $page, $paged, $only) {
         $view($request);
 
         // The OFs of production; upcycling orders are listed by the Upcycling module.
-        return $paged(ProductionOrder::query()->where('kind', 'production')
+        return $paged($only(ProductionOrder::query(), $request)->where('kind', 'production')
             ->when($request->string('status')->toString(), fn (Builder $query, string $value) => $query->where('status', $value))
             ->when($request->string('search')->toString(), fn (Builder $query, string $value) => $query->where('order_number', 'like', $like($value)))
             ->when($request->string('customer_order')->toString(), fn (Builder $query, string $value) => $query->whereIn('customer_order_id', CustomerOrder::query()->select('id')->where('ulid', strtoupper($value))))
@@ -1017,11 +1024,25 @@ Route::middleware(['auth:sanctum', 'tenant'])->prefix('production')->group(funct
 
     // The manufacturing orders a lot can be attached to: for whoever creates lots, on the sites where he may. Only
     // what is needed to choose one — an operator does not see clients or quantities.
-    Route::get('open-orders', function (Request $request, AccessResolver $access, LotOrigin $origin) {
+    // A page at a time: searched by its number or its article, kept to those of a site (`site`), or the ones it holds (`ids[]`).
+    Route::get('open-orders', function (Request $request, AccessResolver $access, LotOrigin $origin) use ($like, $page, $paged) {
         $siteIds = $access->siteIdsFor($request->user(), 'lots.create');
         abort_if($siteIds === [], 403);
+        $site = $request->string('site')->toString();
+        $ids = array_filter((array) $request->input('ids', []), 'is_string');
+        // Asked by their ids, a finished one too: the order a lot already names.
+        $paginator = $origin->openOrdersQuery($siteIds, $ids === [])
+            ->when($ids, fn ($query) => $query->whereIn('o.ulid', array_map('strtoupper', array_slice(array_values($ids), 0, 200))))
+            ->when($request->string('search')->toString(), fn ($query, string $value) => $query->where(fn ($q) => $q->where('o.order_number', 'like', $like($value))
+                ->orWhere('a.reference', 'like', $like($value))->orWhere('a.name', 'like', $like($value))))
+            // On this site: an OF without stages goes anywhere.
+            ->when($site !== '', fn ($query) => $query->where(fn ($q) => $q
+                ->whereNotExists(fn ($sub) => $sub->from('production_order_steps as s')->whereColumn('s.production_order_id', 'o.id'))
+                ->orWhereExists(fn ($sub) => $sub->from('production_order_steps as s')->join('sites', 'sites.id', '=', 's.site_id')->whereColumn('s.production_order_id', 'o.id')->where('sites.ulid', strtoupper($site)))))
+            ->paginate($page($request));
+        $rows = $origin->presentOpenOrders(collect($paginator->items()));
 
-        return ['data' => $origin->openOrders($siteIds)];
+        return response()->json(['data' => $rows, 'meta' => ['current_page' => $paginator->currentPage(), 'per_page' => $paginator->perPage(), 'total' => $paginator->total(), 'last_page' => $paginator->lastPage()]]);
     })->name('production.open-orders');
 
     /*

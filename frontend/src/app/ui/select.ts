@@ -4,6 +4,7 @@ import { MultiSelect } from 'primeng/multiselect';
 import { Select } from 'primeng/select';
 
 import { FieldComponent } from './field';
+import { LookupComponent } from './lookup';
 
 /** One choice of a `dw-select`. An option whose value is empty (`''` or `null`) is the "no choice" entry. */
 @Component({ selector: 'dw-option', changeDetection: ChangeDetectionStrategy.OnPush, template: '', host: { hidden: '' } })
@@ -115,4 +116,5 @@ export class SelectComponent<T = unknown> implements ControlValueAccessor {
   }
 }
 
-export const SELECT = [SelectComponent, OptionComponent] as const;
+/** The selector, its options, and the selector that searches the server as it is typed. */
+export const SELECT = [SelectComponent, OptionComponent, LookupComponent] as const;
