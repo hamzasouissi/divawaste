@@ -31,17 +31,23 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# The window reads what is printed as UTF-8 (accents of DivaWaste's messages); no console to set is no matter.
+try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }
 if ($Config -eq '') { $Config = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'config.json' }
 Set-StrictMode -Version 1.0
 $Invariant = [Globalization.CultureInfo]::InvariantCulture
-$Targets = @('suppliers', 'clients', 'materials', 'articles', 'manufacturing_orders', 'received_lots', 'consumptions', 'waste_lots')
+$Targets = @('suppliers', 'clients', 'materials', 'articles', 'manufacturing_orders', 'of_sizes', 'spreads', 'produced_lots', 'received_lots', 'consumptions', 'expenses', 'waste_lots')
 # DivaWaste's fields for each target, in the order of the file sent (docs: GET /api/v1/production/imports/targets).
 $Fields = @{
     suppliers            = @('code', 'name', 'email', 'phone')
     clients              = @('code', 'name', 'email', 'phone')
     materials            = @('reference', 'name', 'category', 'nature', 'unit', 'supplier', 'waste_type', 'width_cm')
     articles             = @('reference', 'name', 'family', 'client', 'material', 'quantity_per_piece')
-    manufacturing_orders = @('order_number', 'article', 'quantity_planned', 'client', 'started_on', 'finished_on')
+    manufacturing_orders = @('order_number', 'article', 'quantity_planned', 'client', 'started_on', 'finished_on', 'status')
+    of_sizes             = @('manufacturing_order', 'size', 'quantity')
+    spreads              = @('manufacturing_order', 'material', 'length_m', 'layers_planned', 'layers_done', 'width_cm', 'cut_on', 'notes', 'external_reference')
+    produced_lots        = @('lot_number', 'manufacturing_order', 'quantity', 'produced_on', 'status', 'delivered_on', 'external_reference')
+    expenses             = @('manufacturing_order', 'reference', 'description', 'amount', 'category', 'incurred_on', 'currency')
     received_lots        = @('material', 'batch_number', 'supplier', 'received_on', 'batch_quantity', 'unit_price', 'currency', 'external_reference')
     consumptions         = @('manufacturing_order', 'material', 'consumed_quantity', 'consumed_on')
     waste_lots           = @('site', 'zone', 'waste_type', 'material', 'material_quantity', 'material_unit', 'generated_at', 'manufacturing_order', 'notes', 'external_reference')
@@ -50,7 +56,12 @@ $Fields = @{
 $Keys = @{
     suppliers = @('code'); clients = @('code'); materials = @('reference'); articles = @('reference', 'material')
     manufacturing_orders = @('order_number'); received_lots = @('material', 'batch_number'); consumptions = @('manufacturing_order', 'material'); waste_lots = @('external_reference')
+    of_sizes = @('manufacturing_order', 'size'); spreads = @('external_reference'); produced_lots = @('lot_number'); expenses = @('manufacturing_order', 'reference')
 }
+# What the lines of a target are known by in the targets after it (a material by its reference, an OF by its number).
+$Names = @{ suppliers = 'code'; clients = 'code'; materials = 'reference'; articles = 'reference'; manufacturing_orders = 'order_number' }
+# Refusals written in the log, for each target; all of them go to logs\refused-<target>.csv.
+$LoggedRefusals = 20
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Configuration, log, state
@@ -204,7 +215,7 @@ function Read-Erp {
     $materialRef = { param($id) if ($mp.ContainsKey([string]$id)) { $needed[[string]$id] = $true; return (Reference 'materials' $id (Text $mp[[string]$id].CodeMP) 'MP-') } return $null }
 
     # OFs started (or created) since the date chosen, and the articles they make.
-    $ofRows = Invoke-Query "SELECT o.IDOFabrication, o.OFAbrication, o.IDArticle, o.Quantite, o.IDClient, o.DtDebut, o.DtFin FROM OFabrication o WHERE o.DtDebut >= $SinceSql OR o.DateCreation >= $SinceSql OR o.SaisiLe >= $SinceSql ORDER BY o.IDOFabrication"
+    $ofRows = Invoke-Query "SELECT o.IDOFabrication, o.OFAbrication, o.IDArticle, o.Quantite, o.IDClient, o.DtDebut, o.DtFin, o.IDStepOF, o.CloturerLe FROM OFabrication o WHERE o.DtDebut >= $SinceSql OR o.DateCreation >= $SinceSql OR o.SaisiLe >= $SinceSql ORDER BY o.IDOFabrication"
     $articleIds = @{}
     foreach ($r in $ofRows.Rows) { $articleIds[[string]$r.IDArticle] = $true }
     $articleRef = @{}
@@ -234,6 +245,29 @@ function Read-Erp {
             if ($sent -eq 0) { [void]$rows.articles.Add([ordered]@{ reference = $ref; name = (Text $a.Article); family = (Text $a.Famille); client = $client; material = ''; quantity_per_piece = '' }) }
         }
     }
+    # What each OF boxed (Colis) and in which shipment (Expedition): its finished goods, and what says it is finished.
+    $ofIn = (@($ofRows.Rows | ForEach-Object { [int]$_.IDOFabrication }) | Sort-Object) -join ', '
+    $boxed = @{}       # IDOFabrication -> @{ pieces; last shipped }
+    $shipments = [ordered]@{}   # "IDOF|IDExpedition" -> one produced lot
+    if ($ofIn -ne '') {
+        foreach ($c in (Invoke-Query "SELECT c.IDOFabrication, c.IDExpedition, c.Qtte, c.SaisiLe, e.LibExpedition, e.DateCreation, e.DatEExpedition FROM Colis c LEFT JOIN Expedition e ON e.IDExpedition = c.IDExpedition WHERE c.Qtte > 0 AND c.IDOFabrication IN ($ofIn) ORDER BY c.IDColis").Rows) {
+            $of = [string]$c.IDOFabrication; $exp = [int]$c.IDExpedition
+            if (-not $boxed.ContainsKey($of)) { $boxed[$of] = @{ pieces = 0.0; last = [DateTime]::MinValue } }
+            $boxed[$of].pieces += [double]$c.Qtte
+            $key = "$of|$exp"
+            if (-not $shipments.Contains($key)) {
+                $on = $null; if ($c.DatEExpedition -is [DateTime] -and $c.DatEExpedition.Year -gt 1990) { $on = $c.DatEExpedition } elseif ($c.DateCreation -is [DateTime] -and $c.DateCreation.Year -gt 1990) { $on = $c.DateCreation }
+                $shipments[$key] = @{ of = $of; exp = $exp; label = (Text $c.LibExpedition); pieces = 0.0; first = $c.SaisiLe; shipped = $on }
+            }
+            $shipments[$key].pieces += [double]$c.Qtte
+            if ($c.SaisiLe -is [DateTime] -and ($shipments[$key].first -isnot [DateTime] -or $c.SaisiLe -lt $shipments[$key].first)) { $shipments[$key].first = $c.SaisiLe }
+            if ($exp -gt 0 -and $shipments[$key].shipped -is [DateTime] -and $shipments[$key].shipped -gt $boxed[$of].last) { $boxed[$of].last = $shipments[$key].shipped }
+        }
+    }
+    # The ERP's stages that still plan an OF, and those that end it; the others say it is under way.
+    $steps = $Settings.of_steps
+    $plannedSteps = @(1, 4); $completedSteps = @(5, 8)
+    if ($null -ne $steps) { $plannedSteps = @($steps.planned | ForEach-Object { [int]$_ }); $completedSteps = @($steps.completed | ForEach-Object { [int]$_ }) }
     foreach ($r in $ofRows.Rows) {
         if (-not $articleRef.ContainsKey([string]$r.IDArticle)) { continue }
         $number = Reference 'manufacturing_orders' $r.IDOFabrication (Text $r.OFAbrication) 'OF-'
@@ -243,8 +277,47 @@ function Read-Erp {
         $start = Day $r.DtDebut -Planned; $end = Day $r.DtFin -Planned
         # An end before the start is a date not kept up in the ERP.
         if ($start -ne '' -and $end -ne '' -and $end -lt $start) { $end = '' }
+        # Where it stands. The stage of the ERP is not always kept up: an OF closed, or whose pieces all left, is finished;
+        # one that shipped some is under way; else its stage says.
+        $box = $boxed[[string]$r.IDOFabrication]
+        $pieces = 0.0; if ($null -ne $box) { $pieces = $box.pieces }
+        $closed = $r.CloturerLe -is [DateTime] -and $r.CloturerLe.Year -gt 1990
+        $step = 0; if ($r.IDStepOF -isnot [DBNull]) { $step = [int]$r.IDStepOF }
+        if ($closed -or $pieces -ge $planned -or $completedSteps -contains $step) { $status = 'completed' }
+        elseif ($pieces -gt 0 -or ($step -gt 0 -and $plannedSteps -notcontains $step)) { $status = 'in_progress' }
+        else { $status = 'planned' }
+        # A finished OF ends on its end date, else the day it was closed, else its last shipment.
+        if ($status -eq 'completed' -and $end -eq '') {
+            if ($closed) { $end = Day $r.CloturerLe } elseif ($null -ne $box -and $box.last -gt [DateTime]::MinValue) { $end = Day $box.last }
+            if ($start -ne '' -and $end -ne '' -and $end -lt $start) { $end = $start }
+        }
         [void]$rows.manufacturing_orders.Add([ordered]@{ order_number = $number; article = $articleRef[[string]$r.IDArticle]; quantity_planned = [string]$planned; client = $client
-            started_on = $start; finished_on = $end })
+            started_on = $start; finished_on = $end; status = $status })
+    }
+
+    # The pieces of each size of an OF.
+    if ($ofIn -ne '') {
+        $sized = [ordered]@{}
+        foreach ($s in (Invoke-Query "SELECT IDOFabrication, LibTaille, Quantite FROM DetOFTaille WHERE Quantite > 0 AND IDOFabrication IN ($ofIn) ORDER BY IDDetLctTaille").Rows) {
+            if (-not $ofs.ContainsKey([string]$s.IDOFabrication)) { continue }
+            $size = Text $s.LibTaille; if ($size -eq '') { continue }
+            if ($size.Length -gt 20) { $size = $size.Substring(0, 20) }
+            $key = "$($s.IDOFabrication)|$size"
+            if ($sized.Contains($key)) { $sized[$key].qty += [double]$s.Quantite } else { $sized[$key] = @{ of = [string]$s.IDOFabrication; size = $size; qty = [double]$s.Quantite } }
+        }
+        foreach ($e in $sized.Values) { [void]$rows.of_sizes.Add([ordered]@{ manufacturing_order = $ofs[$e.of]; size = $e.size; quantity = [string][int][math]::Round($e.qty) }) }
+    }
+
+    # Finished goods: one produced lot per OF and shipment, delivered the day it left.
+    foreach ($e in $shipments.Values) {
+        if (-not $ofs.ContainsKey($e.of)) { continue }
+        $number = $ofs[$e.of]
+        $label = $e.label; if ($e.exp -le 0) { $label = 'STOCK' } elseif ($label -eq '') { $label = 'EXP-' + $e.exp }
+        $lot = "$number / $label"; if ($lot.Length -gt 60) { $lot = $lot.Substring(0, 60) }
+        $shippedOn = ''; if ($e.exp -gt 0 -and $e.shipped -is [DateTime]) { $shippedOn = Day $e.shipped }
+        [void]$rows.produced_lots.Add([ordered]@{ lot_number = $lot; manufacturing_order = $number; quantity = [string][int][math]::Round($e.pieces)
+            produced_on = (Day $e.first); status = $(if ($e.exp -gt 0) { 'delivered' } else { 'produced' }); delivered_on = $shippedOn
+            external_reference = "HF-EXP-$($e.exp)-$($e.of)" })
     }
 
     # Consumption of an OF: what left for it (trims, rolls) less what came back.
@@ -341,6 +414,56 @@ function Read-Erp {
         }
         [void]$rows.received_lots.Add([ordered]@{ material = $material; batch_number = $batch; supplier = $supplier; received_on = (Day $entry.first)
             batch_quantity = (Text $entry.qty); unit_price = $price; currency = $currency; external_reference = ('HF-LOT-' + $m.IDMP_Lot) })
+    }
+
+    # Spreads (matelas) of the cutting room: the OF whose sizes they cut (else the OF of their cut order), the fabric,
+    # the length of a layer, the plies, the laize.
+    $spreadOf = @{}
+    $weights = @{}
+    foreach ($d in (Invoke-Query "SELECT d.IDMatela, d.IDOFabrication, d.Qtte FROM DetTailleMatela d JOIN Matelas m ON m.IDMatela = d.IDMatela WHERE d.IDOFabrication > 0 AND m.DATE >= $SinceSql").Rows) {
+        $key = "$($d.IDMatela)|$($d.IDOFabrication)"
+        $weights[$key] = [double]$weights[$key] + [double]$d.Qtte + 0.001
+        $best = $spreadOf[[string]$d.IDMatela]
+        if ($null -eq $best -or $weights[$key] -gt $weights["$($d.IDMatela)|$best"]) { $spreadOf[[string]$d.IDMatela] = [string]$d.IDOFabrication }
+    }
+    $cutOrderOf = @{}
+    foreach ($o in (Invoke-Query 'SELECT IDOrdreCoupe, IDOFabrication FROM OrdreCoupeOF ORDER BY IDOrdreCoupeOF').Rows) { if (-not $cutOrderOf.ContainsKey([string]$o.IDOrdreCoupe)) { $cutOrderOf[[string]$o.IDOrdreCoupe] = [string]$o.IDOFabrication } }
+    foreach ($s in (Invoke-Query "SELECT IDMatela, NumMatela, IDMP, NbrPlies, Longeur, Largeur, DATE, IDOrdreCoupe, Observations FROM Matelas WHERE DATE >= $SinceSql ORDER BY IDMatela").Rows) {
+        $of = $spreadOf[[string]$s.IDMatela]; if ($null -eq $of) { $of = $cutOrderOf[[string]$s.IDOrdreCoupe] }
+        if ($null -eq $of -or -not $ofs.ContainsKey($of)) { continue }
+        $length = [double]$s.Longeur; $plies = [int]$s.NbrPlies
+        if ($length -le 0 -or $length -gt 100 -or $plies -lt 1 -or -not $mp.ContainsKey([string]$s.IDMP)) { continue }
+        # A spread is laid in a fabric counted in metres.
+        if ((Unit (Text $mp[[string]$s.IDMP].Unite) ([int]$mp[[string]$s.IDMP].IDMPFamille)) -ne 'm') { continue }
+        $width = ''; if ($s.Largeur -isnot [DBNull] -and [double]$s.Largeur -gt 0) { $width = Text ([math]::Round([double]$s.Largeur * 100, 2)) }
+        $note = (Text $s.NumMatela); if ((Text $s.Observations) -ne '') { $note = ($note + ' - ' + (Text $s.Observations)) }; if ($note.Length -gt 500) { $note = $note.Substring(0, 500) }
+        [void]$rows.spreads.Add([ordered]@{ manufacturing_order = $ofs[$of]; material = (& $materialRef $s.IDMP); length_m = (Text ([math]::Round($length, 3))); layers_planned = [string]$plies
+            layers_done = [string]$plies; width_cm = $width; cut_on = (Day $s.DATE); notes = $note; external_reference = ('HF-MTL-' + $s.IDMatela) })
+    }
+
+    # Subcontracting: what the OF pays its subcontractor, the price of a piece times the pieces it shipped (money: only
+    # when prices are sent). One expense per OF and subcontracting order.
+    if ($Settings.send_prices -and $ofIn -ne '') {
+        $subcontracted = [ordered]@{}
+        # Subcontractors left out: the company's own workshop is not an expense.
+        $ownWorkshops = @(); if ($null -ne $Settings.subcontracting) { $ownWorkshops = @($Settings.subcontracting.exclude_tiers | ForEach-Object { [int]$_ }) }
+        foreach ($d in (Invoke-Query "SELECT d.IDOFabrication, d.Prix, c.Commande, c.DATE, c.IDTauxChange, c.IDTiers, t.Tiers FROM DetailCmdSSTraitance d JOIN CmdSSTraitance c ON c.IDCmdSSTraitance = d.IDCmdSSTraitance LEFT JOIN Tiers t ON t.IDTiers = c.IDTiers WHERE d.Prix > 0 AND d.IDOFabrication IN ($ofIn) ORDER BY d.IDDetailCmdSSTraitance").Rows) {
+            $of = [string]$d.IDOFabrication
+            if (-not $ofs.ContainsKey($of) -or $null -eq $boxed[$of] -or $boxed[$of].pieces -le 0 -or $ownWorkshops -contains [int]$d.IDTiers) { continue }
+            $order = Text $d.Commande; if ($order -eq '') { $order = 'SST' }
+            $key = "$of|$order"
+            if (-not $subcontracted.Contains($key)) { $subcontracted[$key] = @{ of = $of; order = $order; price = 0.0; on = $d.DATE; rate = [string]$d.IDTauxChange; who = (Text $d.Tiers) } }
+            $subcontracted[$key].price += [double]$d.Prix
+        }
+        foreach ($e in $subcontracted.Values) {
+            $pieces = [int][math]::Round($boxed[$e.of].pieces)
+            $currency = [string]$Settings.default_currency; if ($currencies.ContainsKey($e.rate)) { $currency = $currencies[$e.rate] }
+            $what = 'Sous-traitance'; if ($e.who -ne '') { $what = "Sous-traitance $($e.who)" }
+            $description = "$what : $pieces pièces expédiées × $(Text $e.price)"; if ($description.Length -gt 191) { $description = $description.Substring(0, 191) }
+            $reference = $e.order; if ($reference.Length -gt 80) { $reference = $reference.Substring(0, 80) }
+            [void]$rows.expenses.Add([ordered]@{ manufacturing_order = $ofs[$e.of]; reference = $reference; description = $description
+                amount = (Text ([math]::Round($e.price * $pieces, 3))); category = 'subcontracting'; incurred_on = (Day $e.on); currency = $currency })
+        }
     }
 
     # Offcuts put in the waste store: one lot each, its fabric and how much of it, not weighed yet.
@@ -443,6 +566,7 @@ $ExportDir = Join-Path $Base 'export'
 if ($Export) { New-Item -ItemType Directory -Force $ExportDir | Out-Null }
 $chunk = [int]$Settings.chunk_rows; if ($chunk -lt 100) { $chunk = 2000 }
 $failed = $false
+$Sending = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 
 foreach ($target in $selected) {
     $sent = Read-State $target
@@ -457,7 +581,8 @@ foreach ($target in $selected) {
         Write-Log "$target : $($changed.Count) line(s) written to $path"
         continue
     }
-    $totals = @{ created = 0; updated = 0; unchanged = 0; errors = 0 }
+    $totals = @{ created = 0; updated = 0; unchanged = 0; errors = 0; waiting = 0 }
+    $refusals = New-Object Collections.Generic.List[string]
     for ($start = 0; $start -lt $changed.Count; $start += $chunk) {
         $part = @($changed[$start..([math]::Min($start + $chunk, $changed.Count) - 1)])
         $path = Join-Path $env:TEMP ("divawaste-$target-" + [guid]::NewGuid().ToString('N') + '.csv')
@@ -474,8 +599,18 @@ foreach ($target in $selected) {
             if ($null -eq $e) { continue }
             $row = $part[[int]$e.line - 2]
             $bad[[int]$e.line - 2] = $true
+            $key = KeyOf $target $row
+            # A check writes nothing: a line naming a material, an article or an OF that this same run sends before it
+            # is not refused, it waits for it (the real send creates them first, in order).
+            $quoted = @([regex]::Matches([string]$e.message, '[«"“]\s*([^»"”]+?)\s*[»"”]') | ForEach-Object { $_.Groups[1].Value })
+            if ($DryRun -and @($quoted | Where-Object { $Sending.Contains($_) }).Count -gt 0) {
+                $totals.waiting++
+                $refusals.Add('"' + $key.Replace('"', '""') + '";"waits";"' + ([string]$e.message).Replace('"', '""') + '"')
+                continue
+            }
             $totals.errors++
-            Write-Log ("$target line " + (KeyOf $target $row) + ' : ' + $e.message) 'WARN'
+            $refusals.Add('"' + $key.Replace('"', '""') + '";"refused";"' + ([string]$e.message).Replace('"', '""') + '"')
+            if ($totals.errors -le $LoggedRefusals) { Write-Log ("$target line " + $key + ' : ' + $e.message) 'WARN' }
         }
         foreach ($k in 'created', 'updated', 'unchanged') { $totals[$k] += [int]$result.$k }
         if (-not $DryRun) {
@@ -484,7 +619,15 @@ foreach ($target in $selected) {
             Save-State $target $sent
         }
     }
-    Write-Log ("$target : $($changed.Count) line(s) " + $(if ($DryRun) { 'checked' } else { 'sent' }) + " - created $($totals.created), updated $($totals.updated), unchanged $($totals.unchanged), refused $($totals.errors)")
+    Write-Log ("$target : $($changed.Count) line(s) " + $(if ($DryRun) { 'checked' } else { 'sent' }) + " - created $($totals.created), updated $($totals.updated), unchanged $($totals.unchanged), refused $($totals.errors)" +
+        $(if ($totals.waiting -gt 0) { ", waiting $($totals.waiting) (they name what this check sends but does not write: they go through on the real send)" } else { '' }))
+    if ($refusals.Count -gt 0) {
+        $list = Join-Path $LogDir "refused-$target.csv"
+        try { [IO.File]::WriteAllLines($list, @('"line";"status";"reason"') + $refusals.ToArray(), (New-Object Text.UTF8Encoding $true)) } catch { }
+        if ($totals.errors -gt $LoggedRefusals) { Write-Log ("$target : $($totals.errors - $LoggedRefusals) more refused line(s), all of them in $list") 'WARN' }
+    }
+    # What the next targets may name: the lines this run sends of this one.
+    if ($Names.ContainsKey($target)) { foreach ($row in $changed) { [void]$Sending.Add([string]$row[$Names[$target]]) } }
 }
 if (-not $DryRun -and -not $Export) { Save-State 'references' $References }
 Write-Log ('Done in ' + [int]((Get-Date) - $started).TotalSeconds + ' s' + $(if ($failed) { ', with errors' } else { '' }))

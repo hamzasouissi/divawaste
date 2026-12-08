@@ -3419,6 +3419,9 @@
       "problem": "Problem",
       "targets": {
         "manufacturing_orders": "Manufacturing orders",
+        "of_sizes": "Sizes of the OFs",
+        "spreads": "Spreads (cutting)",
+        "sizes": "Sizes",
         "orders": "Orders",
         "articles": "Articles",
         "materials": "Raw materials",
@@ -3433,6 +3436,8 @@
       },
       "hints": {
         "manufacturing_orders": "Order, article, quantities, stages per site, consumptions. Creates the client, the order and the article when needed.",
+        "of_sizes": "Order, size, quantity: one line per size. Creates the size when needed; the planned quantity of the order becomes the total of its sizes.",
+        "spreads": "Order, fabric, length of a layer, layers, width. The order and the fabric must exist; the same external reference updates the spread.",
         "orders": "One line per article ordered. Creates the client and the article when needed.",
         "articles": "Reference, client, and the consumption per piece of each raw material.",
         "materials": "Reference, category, default supplier, unit.",

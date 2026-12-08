@@ -8,6 +8,7 @@ use App\Modules\Identity\Models\User;
 use App\Modules\Production\Models\Article;
 use App\Modules\Production\Models\CustomerOrder;
 use App\Modules\Production\Models\CustomerOrderInvoice;
+use App\Modules\Production\Models\CuttingSpread;
 use App\Modules\Production\Models\ProducedLot;
 use App\Modules\Production\Models\ProductionClient;
 use App\Modules\Production\Models\ProductionOrder;
@@ -15,6 +16,8 @@ use App\Modules\Production\Models\ProductionOrderExpense;
 use App\Modules\Production\Models\ProductionSupplier;
 use App\Modules\Production\Models\RawMaterial;
 use App\Modules\Production\Models\RawMaterialBatch;
+use App\Modules\Production\Models\Size;
+use App\Modules\Production\Models\SizeGrid;
 use App\Modules\Sites\Models\Site;
 use App\Modules\Sites\Models\Zone;
 use App\Modules\Tenancy\TenantContext;
@@ -66,7 +69,14 @@ final class ImportEngine
             'ordered_on' => ['date', false], 'due_on' => ['date', false]],
         'manufacturing_orders' => ['order_number' => ['text', true], 'article' => ['text', true], 'quantity_planned' => ['integer', true], 'quantity_produced' => ['integer', false],
             'customer_order' => ['text', false], 'client' => ['text', false], 'started_on' => ['date', false], 'finished_on' => ['date', false],
-            'step' => ['text', false], 'site' => ['text', false], 'pieces_done' => ['integer', false], 'material' => ['text', false], 'consumed_quantity' => ['decimal', false], 'batch_number' => ['text', false]],
+            'step' => ['text', false], 'site' => ['text', false], 'pieces_done' => ['integer', false], 'material' => ['text', false], 'consumed_quantity' => ['decimal', false], 'batch_number' => ['text', false],
+            'status' => ['text', false]],
+        // The pieces of each size of an OF: one line per OF and size.
+        'of_sizes' => ['manufacturing_order' => ['text', true], 'size' => ['text', true], 'quantity' => ['integer', true]],
+        // The spreads (matelas) of an OF: a fabric, the length of a layer, its layers, its laize.
+        'spreads' => ['manufacturing_order' => ['text', true], 'material' => ['text', true], 'length_m' => ['decimal', true], 'layers_planned' => ['integer', true],
+            'layers_done' => ['integer', false], 'width_cm' => ['decimal', false], 'grammage_gsm' => ['decimal', false], 'efficiency_pct' => ['decimal', false],
+            'cut_on' => ['date', false], 'notes' => ['text', false], 'external_reference' => ['text', false]],
         'received_lots' => ['material' => ['text', true], 'batch_number' => ['text', true], 'supplier' => ['text', false], 'supplier_batch_reference' => ['text', false], 'received_on' => ['date', false],
             'batch_quantity' => ['decimal', false], 'unit_price' => ['decimal', false], 'total_amount' => ['decimal', false], 'delivery_cost' => ['decimal', false], 'currency' => ['text', false],
             'delivery_note' => ['text', false], 'invoice_reference' => ['text', false], 'external_reference' => ['text', false]],
@@ -109,6 +119,7 @@ final class ImportEngine
         'kind' => 'facture', 'issued_on' => '30/03/2026', 'order_number' => 'OF-2026-014', 'article' => 'JEAN-501', 'client' => 'Maison Dupont', 'quantity_planned' => '1200',
         'zone' => 'Aire de stockage', 'waste_type' => 'Chutes de coupe', 'net_weight_kg' => '125,5', 'weight_estimated' => 'oui / non', 'packaging' => 'Big bag', 'package_count' => '3',
         'generated_at' => '12/03/2026', 'notes' => 'Atelier 2', 'external_reference' => 'ERP-88541',
+        'size' => 'M', 'length_m' => '2,35', 'layers_planned' => '40', 'layers_done' => '40', 'efficiency_pct' => '82', 'cut_on' => '14/03/2026',
     ];
 
     /** Other headings under which a piece of information is commonly found in an export. */
@@ -186,6 +197,15 @@ final class ImportEngine
         'notes' => ['notes', 'note', 'remarque', 'remarques', 'commentaire', 'commentaires', 'observations', 'comment', 'comments'],
         'waste_lots.external_reference' => ['reference', 'ref', 'n lot', 'numero lot', 'lot', 'reference externe', 'ref externe', 'id erp', 'external reference', 'external id', 'id'],
         'site' => ['site', 'usine', 'unite de production', 'plant', 'factory'],
+        'size' => ['taille', 'size', 'pointure', 'lib taille'],
+        'of_sizes.quantity' => ['quantite', 'qte', 'quantity', 'qty', 'pieces'],
+        'length_m' => ['longueur', 'longueur matelas', 'longueur du matelas', 'longueur placement', 'length', 'marker length'],
+        'layers_planned' => ['plis', 'nombre de plis', 'nb plis', 'couches', 'nombre de couches', 'layers', 'plies'],
+        'layers_done' => ['plis realises', 'couches realisees', 'plis coupes', 'layers done'],
+        'efficiency_pct' => ['efficience', 'rendement', 'efficience placement', 'efficiency', 'marker efficiency'],
+        'cut_on' => ['date de coupe', 'date coupe', 'coupe le', 'date', 'cut date'],
+        'spreads.external_reference' => ['n matelas', 'numero matelas', 'matelas', 'reference externe', 'ref externe', 'id erp', 'external reference'],
+        'spreads.notes' => ['observations', 'remarques', 'notes', 'commentaire'],
     ];
 
     /** Words a file uses for a status, a category or a kind of document → the value kept. */
@@ -196,6 +216,11 @@ final class ImportEngine
             'service' => 'external_service', 'purchase' => 'purchase', 'achat' => 'purchase', 'transport' => 'transport', 'labour' => 'labour', 'labor' => 'labour', 'maindoeuvre' => 'labour',
             'mo' => 'labour', 'other' => 'other', 'autre' => 'other', 'divers' => 'other'],
         'kind' => ['invoice' => 'invoice', 'facture' => 'invoice', 'creditnote' => 'credit_note', 'avoir' => 'credit_note'],
+        // Where an OF stands, as an ERP or a file says it.
+        'of_status' => ['planned' => 'planned', 'prevu' => 'planned', 'planifie' => 'planned', 'enattente' => 'planned', 'attente' => 'planned', 'pretalancer' => 'planned',
+            'inprogress' => 'in_progress', 'encours' => 'in_progress', 'lance' => 'in_progress', 'started' => 'in_progress', 'enproduction' => 'in_progress',
+            'completed' => 'completed', 'termine' => 'completed', 'fini' => 'completed', 'cloture' => 'completed', 'clos' => 'completed', 'finished' => 'completed', 'done' => 'completed',
+            'cancelled' => 'cancelled', 'canceled' => 'cancelled', 'annule' => 'cancelled'],
     ];
 
     /** Words a file uses to say yes or no, for "this weight is an estimate". */
@@ -496,8 +521,9 @@ final class ImportEngine
         $outcome = $this->upsert(ProductionOrder::class, ['order_number' => $v['order_number']], array_filter([
             'article_id' => $articleId, 'customer_order_id' => $order?->id, 'quantity_planned' => $v['quantity_planned'], 'quantity_produced' => $v['quantity_produced'],
             'started_on' => $v['started_on'], 'finished_on' => $v['finished_on'],
-            // Dates say where the OF stands when the file has no status.
-            'status' => $v['finished_on'] !== null ? 'completed' : ($v['started_on'] !== null ? 'in_progress' : ($existing === null ? 'planned' : null)),
+            // The status the file says; without one, the dates say where the OF stands.
+            'status' => $v['status'] !== null ? $this->word('of_status', $v['status'], 'manufacturing_orders.status')
+                : ($v['finished_on'] !== null ? 'completed' : ($v['started_on'] !== null ? 'in_progress' : ($existing === null ? 'planned' : null))),
         ], fn ($value) => $value !== null));
         $of = ProductionOrder::query()->where('order_number', $v['order_number'])->firstOrFail();
         $companyId = (int) $of->getAttribute('company_id');
@@ -533,6 +559,93 @@ final class ImportEngine
         }
 
         return $outcome === 'unchanged' && $touched ? 'updated' : $outcome;
+    }
+
+    /**
+     * The pieces of one size of an OF: added to its size run, or changed there. A size the company does not have yet
+     * joins its sizes, after the others; an OF that follows a grid takes only the sizes of its grid. As on the OF's page,
+     * its planned quantity becomes the total of its sizes.
+     *
+     * @param  array<string, mixed>  $v
+     * @param  array<string, int>  $also
+     */
+    private function importOfSizes(array $v, array &$also): string
+    {
+        $of = $this->known(ProductionOrder::class, 'order_number', $v['manufacturing_order'], 'of_sizes.manufacturing_order');
+        $grid = $of->getAttribute('size_grid_id') === null ? null : SizeGrid::query()->find($of->getAttribute('size_grid_id'));
+        $typed = mb_substr(trim($v['size']), 0, 20);
+        $code = $grid !== null ? collect($grid->sizes)->first(fn (string $size) => mb_strtolower($size) === mb_strtolower($typed))
+            : Size::query()->get(['code'])->pluck('code')->first(fn (string $size) => mb_strtolower($size) === mb_strtolower($typed));
+        if ($code === null && $grid !== null) {
+            throw new RuntimeException(__('imports.errors.size_not_in_grid', ['size' => $typed, 'grid' => $grid->name]));
+        }
+        if ($code === null) {
+            Size::query()->create(['code' => $typed, 'position' => (int) Size::query()->max('position') + 10]);
+            $also['sizes'] = ($also['sizes'] ?? 0) + 1;
+            $code = $typed;
+        }
+        $lines = collect($of->getAttribute('size_quantities') ?? []);
+        $current = $lines->first(fn (array $line) => $line['size'] === $code);
+        if ($current !== null && (int) $current['quantity'] === (int) $v['quantity']) {
+            return 'unchanged';
+        }
+        $lines = $current === null ? $lines->push(['size' => $code, 'quantity' => (int) $v['quantity']])
+            : $lines->map(fn (array $line) => $line['size'] === $code ? ['size' => $code, 'quantity' => (int) $v['quantity']] : $line);
+        // In the order of the grid, or of the company's sizes.
+        $order = array_flip($grid !== null ? $grid->sizes : Size::query()->orderBy('position')->orderBy('id')->pluck('code')->all());
+        $lines = $lines->sortBy(fn (array $line) => $order[$line['size']] ?? PHP_INT_MAX)->values()->all();
+        $total = array_sum(array_column($lines, 'quantity'));
+        $of->forceFill(['size_quantities' => $lines] + ($total > 0 ? ['quantity_planned' => $total] : []))->save();
+
+        return $current === null ? 'created' : 'updated';
+    }
+
+    /**
+     * A spread (matelas) of an OF, as the cutting room laid it: a fabric counted in metres, the length of a layer, its
+     * layers planned and done, the laize and grammage of the rolls when they differ from the fabric's. The efficiency of
+     * its placement, unless the line says it, is the company's usual one, as for a spread typed on the OF. Read again,
+     * a spread with the same external reference is that spread, updated, not a second one.
+     *
+     * @param  array<string, mixed>  $v
+     * @param  array<string, int>  $also
+     */
+    private function importSpreads(array $v, array &$also): string
+    {
+        $of = $this->known(ProductionOrder::class, 'order_number', $v['manufacturing_order'], 'spreads.manufacturing_order');
+        $material = $this->known(RawMaterial::class, 'reference', $v['material'], 'spreads.material');
+        if (DB::table('units')->where('id', $material->getAttribute('unit_id'))->value('code') !== 'm') {
+            throw new RuntimeException(__('imports.errors.spread_fabric', ['material' => $v['material']]));
+        }
+        if (bccomp((string) $v['length_m'], '0', 3) <= 0 || bccomp((string) $v['length_m'], '100', 3) > 0 || (int) $v['layers_planned'] < 1) {
+            throw new RuntimeException(__('imports.errors.spread_size'));
+        }
+        $existing = $v['external_reference'] === null ? null : CuttingSpread::query()->where('external_reference', $v['external_reference'])->first();
+        if ($existing !== null && (int) $existing->getAttribute('production_order_id') !== (int) $of->id) {
+            throw new RuntimeException(__('imports.errors.spread_of_other_order', ['spread' => $v['external_reference']]));
+        }
+        // A laize or a grammage equal to the fabric's is not the spread's own: it follows the fabric.
+        $own = fn (string $key) => $v[$key] === null || ($material->getAttribute($key) !== null && bccomp((string) $v[$key], (string) $material->getAttribute($key), 2) === 0) ? null : $v[$key];
+        $efficiency = $v['efficiency_pct'] ?? $existing?->getAttribute('efficiency_pct') ?? app(CuttingWaste::class)->defaultEfficiency();
+        $attributes = ['production_order_id' => $of->id, 'raw_material_id' => $material->id, 'length_m' => $v['length_m'], 'efficiency_pct' => $efficiency,
+            'width_cm' => $own('width_cm'), 'grammage_gsm' => $own('grammage_gsm'), 'layers_planned' => (int) $v['layers_planned'],
+            'layers_done' => $v['layers_done'] === null ? null : (int) $v['layers_done'],
+            // Cut the day it says, or — its layers done — the day it is imported.
+            'cut_on' => $v['cut_on'] ?? ($v['layers_done'] === null ? null : ($existing?->getAttribute('cut_on')?->toDateString() ?? now()->toDateString())), 'notes' => $v['notes']];
+        if ($existing === null) {
+            CuttingSpread::query()->create($attributes + ['external_reference' => $v['external_reference']]);
+
+            return 'created';
+        }
+        $existing->fill($attributes);
+        // Figures read back as "2.350" are the same as "2.35": only a real difference is a change.
+        $changed = collect($existing->getDirty())->reject(fn ($value, string $key) => is_numeric($value) && is_numeric($existing->getOriginal($key))
+            && bccomp((string) $value, (string) $existing->getOriginal($key), 3) === 0);
+        if ($changed->isEmpty()) {
+            return 'unchanged';
+        }
+        $existing->save();
+
+        return 'updated';
     }
 
     /**

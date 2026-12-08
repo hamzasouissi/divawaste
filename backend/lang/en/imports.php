@@ -4,7 +4,7 @@
 return [
     'targets' => [
         'clients' => 'Clients', 'suppliers' => 'Suppliers', 'materials' => 'Raw materials', 'articles' => 'Articles',
-        'orders' => 'Orders', 'manufacturing_orders' => 'Manufacturing orders',
+        'orders' => 'Orders', 'manufacturing_orders' => 'Manufacturing orders', 'of_sizes' => 'Sizes of the OFs', 'spreads' => 'Spreads (cutting)',
         'received_lots' => 'Received lots (materials)', 'consumptions' => 'Materials consumed per order', 'produced_lots' => 'Produced lots',
         'expenses' => 'Production expenses', 'invoices' => 'Customer invoices', 'waste_lots' => 'Waste lots',
     ],
@@ -27,7 +27,13 @@ return [
             'order_number' => 'Manufacturing order no.', 'article' => 'Article', 'quantity_planned' => 'Planned quantity', 'quantity_produced' => 'Produced quantity',
             'customer_order' => 'Order no.', 'client' => 'Client', 'started_on' => 'Start date', 'finished_on' => 'End date',
             'step' => 'Stage', 'site' => 'Site', 'pieces_done' => 'Pieces done at the stage', 'material' => 'Material consumed',
-            'consumed_quantity' => 'Quantity consumed', 'batch_number' => 'Batch no. of the material',
+            'consumed_quantity' => 'Quantity consumed', 'batch_number' => 'Batch no. of the material', 'status' => 'Status (planned, in progress, completed, cancelled)',
+        ],
+        'of_sizes' => ['manufacturing_order' => 'Manufacturing order no.', 'size' => 'Size', 'quantity' => 'Quantity'],
+        'spreads' => [
+            'manufacturing_order' => 'Manufacturing order no.', 'material' => 'Fabric (reference)', 'length_m' => 'Length of a layer (m)', 'layers_planned' => 'Layers planned',
+            'layers_done' => 'Layers done', 'width_cm' => 'Width (cm)', 'grammage_gsm' => 'Grammage (g/m²)', 'efficiency_pct' => 'Marker efficiency (%)',
+            'cut_on' => 'Cut on', 'notes' => 'Notes', 'external_reference' => 'External reference of the spread',
         ],
         'received_lots' => [
             'material' => 'Raw material (reference)', 'batch_number' => 'Received lot number', 'supplier' => 'Supplier of the delivery', 'supplier_batch_reference' => 'Supplier\'s lot number',
@@ -71,6 +77,10 @@ return [
         'nature' => 'Unknown nature: “:value” (expected: fabric, thread, trim, packaging, chemical or other).',
         'unit' => 'Unknown unit: ":value" (expected: m, kg or piece).',
         'material_needed' => 'A quantity of material needs its raw material.',
+        'size_not_in_grid' => 'The size ":size" is not in the grid ":grid" of this OF.',
+        'spread_fabric' => 'A spread is made of a fabric counted in metres: ":material" is not.',
+        'spread_size' => 'A spread is between 0 and 100 m long and has at least one layer.',
+        'spread_of_other_order' => 'The spread ":spread" already belongs to another OF.',
         'unexpected' => 'This line could not be saved.',
         'site_rights' => 'You may not create lots on the site ":site".',
         'zone_needed' => 'The site ":site" has several zones and no storage area: give the zone.',

@@ -17,7 +17,7 @@ import { IconComponent } from '../../ui/icon';
 import { PageHeaderComponent } from '../../ui/page';
 import { SELECT } from '../../ui/select';
 
-type Target = 'clients' | 'suppliers' | 'materials' | 'received_lots' | 'articles' | 'orders' | 'manufacturing_orders' | 'consumptions' | 'produced_lots' | 'expenses' | 'invoices' | 'waste_lots';
+type Target = 'clients' | 'suppliers' | 'materials' | 'received_lots' | 'articles' | 'orders' | 'manufacturing_orders' | 'of_sizes' | 'spreads' | 'consumptions' | 'produced_lots' | 'expenses' | 'invoices' | 'waste_lots';
 /** Targets that are nothing but money: offered to who may see amounts. */
 const MONEY_TARGETS: Target[] = ['expenses', 'invoices'];
 /** Fields of a waste lot that tie it to production: offered only to a company that follows its production. */
@@ -248,7 +248,7 @@ export class ImportPage {
   protected readonly erpWays = !this.session.noErp();
   /** In the order they are best imported: what is referred to first, what refers to it after; the waste lots last. */
   protected readonly targets: Target[] = this.lots ? ['waste_lots']
-    : (['materials', 'received_lots', 'articles', 'orders', 'manufacturing_orders', 'consumptions', 'produced_lots', 'expenses', 'invoices', 'clients', 'suppliers', 'waste_lots'] as Target[])
+    : (['materials', 'received_lots', 'articles', 'orders', 'manufacturing_orders', 'of_sizes', 'spreads', 'consumptions', 'produced_lots', 'expenses', 'invoices', 'clients', 'suppliers', 'waste_lots'] as Target[])
       .filter((target) => this.money || !MONEY_TARGETS.includes(target))
       .filter((target) => target !== 'waste_lots' || this.session.sitesFor('lots.create').length > 0);
   protected readonly target = signal<Target>(this.targets[0]);

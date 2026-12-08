@@ -3419,6 +3419,9 @@
       "problem": "Problème",
       "targets": {
         "manufacturing_orders": "Ordres de fabrication",
+        "of_sizes": "Tailles des OF",
+        "spreads": "Matelas (coupe)",
+        "sizes": "Tailles",
         "orders": "Commandes",
         "articles": "Articles",
         "materials": "Matières premières",
@@ -3433,6 +3436,8 @@
       },
       "hints": {
         "manufacturing_orders": "OF, article, quantités, étapes par site, consommations. Crée au besoin le client, la commande et l'article.",
+        "of_sizes": "OF, taille, quantité : une ligne par taille. Crée au besoin la taille ; la quantité prévue de l'OF devient le total de ses tailles.",
+        "spreads": "OF, tissu, longueur d'une couche, couches, laize. L'OF et le tissu doivent exister ; une même référence externe met à jour le matelas.",
         "orders": "Une ligne par article commandé. Crée au besoin le client et l'article.",
         "articles": "Référence, client, et la consommation par pièce de chaque matière première.",
         "materials": "Référence, catégorie, fournisseur par défaut, unité.",

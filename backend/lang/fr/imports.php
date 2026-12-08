@@ -4,7 +4,7 @@
 return [
     'targets' => [
         'clients' => 'Clients', 'suppliers' => 'Fournisseurs', 'materials' => 'Matières premières', 'articles' => 'Articles',
-        'orders' => 'Commandes', 'manufacturing_orders' => 'Ordres de fabrication',
+        'orders' => 'Commandes', 'manufacturing_orders' => 'Ordres de fabrication', 'of_sizes' => 'Tailles des OF', 'spreads' => 'Matelas (coupe)',
         'received_lots' => 'Lots reçus (matières)', 'consumptions' => 'Matières consommées par OF', 'produced_lots' => 'Lots fabriqués',
         'expenses' => 'Dépenses de production', 'invoices' => 'Factures clients', 'waste_lots' => 'Lots de déchets',
     ],
@@ -27,7 +27,13 @@ return [
             'order_number' => 'N° d\'OF', 'article' => 'Article', 'quantity_planned' => 'Quantité prévue', 'quantity_produced' => 'Quantité produite',
             'customer_order' => 'N° de commande', 'client' => 'Client', 'started_on' => 'Date de début', 'finished_on' => 'Date de fin',
             'step' => 'Étape', 'site' => 'Site', 'pieces_done' => 'Pièces réalisées à l\'étape', 'material' => 'Matière consommée',
-            'consumed_quantity' => 'Quantité consommée', 'batch_number' => 'N° de lot de la matière',
+            'consumed_quantity' => 'Quantité consommée', 'batch_number' => 'N° de lot de la matière', 'status' => 'Statut (prévu, en cours, terminé, annulé)',
+        ],
+        'of_sizes' => ['manufacturing_order' => 'N° d\'OF', 'size' => 'Taille', 'quantity' => 'Quantité'],
+        'spreads' => [
+            'manufacturing_order' => 'N° d\'OF', 'material' => 'Tissu (référence)', 'length_m' => 'Longueur d\'une couche (m)', 'layers_planned' => 'Couches prévues',
+            'layers_done' => 'Couches réalisées', 'width_cm' => 'Laize (cm)', 'grammage_gsm' => 'Grammage (g/m²)', 'efficiency_pct' => 'Efficience du placement (%)',
+            'cut_on' => 'Date de coupe', 'notes' => 'Remarques', 'external_reference' => 'Référence externe du matelas',
         ],
         'received_lots' => [
             'material' => 'Matière première (référence)', 'batch_number' => 'N° de lot reçu', 'supplier' => 'Fournisseur de la livraison', 'supplier_batch_reference' => 'N° de lot du fournisseur',
@@ -70,6 +76,10 @@ return [
         'unknown' => ':what inconnu(e) : « :value ».',
         'unit' => 'Unité inconnue : « :value » (attendu : m, kg ou pièce).',
         'material_needed' => 'Une quantité de matière demande sa matière première.',
+        'size_not_in_grid' => 'La taille « :size » n\'est pas dans la grille « :grid » de cet OF.',
+        'spread_fabric' => 'Un matelas se fait dans un tissu compté en mètres : « :material » ne l\'est pas.',
+        'spread_size' => 'Un matelas a une longueur entre 0 et 100 m et au moins une couche.',
+        'spread_of_other_order' => 'Le matelas « :spread » appartient déjà à un autre OF.',
         'nature' => 'Nature inconnue : « :value » (attendu : tissu, fil, fourniture, emballage, chimique ou autre).',
         'unexpected' => 'Cette ligne n\'a pas pu être enregistrée.',
         'site_rights' => 'Vous ne pouvez pas créer de lots sur le site « :site ».',

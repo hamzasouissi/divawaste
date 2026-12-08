@@ -8,7 +8,11 @@ Sends the data of a DIVA ERP database (HFSQL, PC SOFT) to DivaWaste, automatical
 | `Client` | Clients |
 | `MP` + `MP_Famille` (fabric, trims, packaging, raw material families) | Raw materials, with their unit, nature and, for a fabric, its width (`Dimensions`) |
 | `Article` + `Nomenclature` (articles of the OFs sent) | Articles and their bill of materials (a material listed twice: quantities added) |
-| `OFabrication` (started or created since `since`) | OFs |
+| `OFabrication` (started or created since `since`) | OFs, with their status: completed when closed (`CloturerLe`), when every planned piece was shipped, or at a finishing stage (`IDStepOF`, `of_steps.completed`); in progress when some pieces left or at any other stage; else planned. A completed OF ends on its end date, else its closing day, else its last shipment |
+| `DetOFTaille` | The size run of each OF (pieces per size); new sizes join the company's sizes |
+| `Matelas` (+ `DetTailleMatela`, `OrdreCoupeOF` for its OF) | The spreads of the OF's cutting tab: fabric, length of a layer, plies, laize, cut date |
+| `Colis` → `Expedition` | Produced lots: one per OF and shipment, its pieces, delivered on the shipment date |
+| `DetailCmdSSTraitance` → `CmdSSTraitance` | OF expenses (subcontracting): price of a piece × pieces the OF shipped, one per OF and subcontracting order (when prices are sent) |
 | `MvtStock` type 1 + `MP_Lot` (named after its purchase order `CmdAchat`) | Received lots, with the supplier of the order and a price: the order line, else the last purchase invoice (`LigneAchat`) up to the reception, else the supplier's last price (`FournisseurMP`), else the value of the material sheet |
 | `MvtStock` types 6, 7 (issues) less 14, 15, 17 (returns), per OF and material | Consumption of the OFs |
 | `MvtStock` type 23 into store 18 "MAGASIN VALORISATION DES DECHETS" | Waste lots: the offcut, its fabric and its length, not weighed yet |
@@ -66,6 +70,8 @@ Without the window: `DivaWasteConnector.ps1` takes the same `config.json` (comma
 | `default_currency` | Currency of a price whose ERP currency is not known |
 | `waste.stores` / `waste.movement_types` | The store(s) of waste and the movement type(s) that put offcuts there (18 / 23 in DIVA ERP), chosen in the window; none chosen: no offcut is sent |
 | `waste.site` / `waste.zone` / `waste.waste_type` | Where the offcuts go in DivaWaste (code or name); no zone: the storage area of the site |
+| `of_steps` | ERP stages (`StepOF`) that still plan an OF (`planned`) and that end it (`completed`) |
+| `subcontracting.exclude_tiers` | Subcontractors (`Tiers`) left out of the expenses: the company's own workshop |
 | `chunk_rows` | Lines per call (500 is safe for the server's time limit) |
 
 ## Commands
@@ -81,7 +87,11 @@ Without the window: `DivaWasteConnector.ps1` takes the same `config.json` (comma
 ## How it works
 
 - **Only what changed:** each line sent leaves a fingerprint in `state\`. A line DivaWaste refused is sent again next
-  time; the reason is in the log (`WARN`). Delete `state\` to send everything again.
+  time; the reason is in the log (`WARN`, the first 20 of each kind of data) and every refused line in
+  `logs\refused-<kind>.csv`. Delete `state\` to send everything again.
+- **A check (`-DryRun`, *Vérifier*) writes nothing:** the articles, OFs, lots and consumptions that name materials or
+  OFs sent in the same run cannot find them, since the check did not create them. They are counted as `waiting`, not
+  refused: they go through on the real send, which creates each kind of data before the next.
 - **References:** the ERP sometimes gives one code to several rows (an article in two colours, two OFs with one
   number). The first keeps the code, the others get `code-<ERP id>`; once given, a reference never changes
   (`state\references.json`).

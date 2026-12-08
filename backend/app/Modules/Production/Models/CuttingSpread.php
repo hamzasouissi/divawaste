@@ -20,7 +20,7 @@ class CuttingSpread extends Model
     use HasPublicUlid;
 
     protected $fillable = ['ulid', 'production_order_id', 'raw_material_id', 'length_m', 'efficiency_pct', 'width_cm', 'grammage_gsm',
-        'layers_planned', 'layers_done', 'cut_on', 'notes'];
+        'layers_planned', 'layers_done', 'cut_on', 'notes', 'external_reference'];
 
     protected function casts(): array
     {
