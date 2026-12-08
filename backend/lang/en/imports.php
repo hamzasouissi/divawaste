@@ -21,7 +21,7 @@ return [
         ],
         'orders' => [
             'order_number' => 'Order no.', 'client' => 'Client', 'article' => 'Article', 'quantity' => 'Quantity', 'unit_price' => 'Unit selling price excl. tax',
-            'ordered_on' => 'Order date', 'due_on' => 'Delivery date',
+            'ordered_on' => 'Order date', 'due_on' => 'Delivery date', 'currency' => 'Currency of the prices',
         ],
         'manufacturing_orders' => [
             'order_number' => 'Manufacturing order no.', 'article' => 'Article', 'quantity_planned' => 'Planned quantity', 'quantity_produced' => 'Produced quantity',

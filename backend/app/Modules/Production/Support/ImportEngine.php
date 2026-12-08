@@ -67,7 +67,7 @@ final class ImportEngine
             'grammage_gsm' => ['decimal', false], 'grammage_estimated' => ['text', false], 'width_cm' => ['decimal', false], 'nature' => ['text', false], 'unit_weight_kg' => ['decimal', false], 'waste_type' => ['text', false], 'batch_number' => ['text', false], 'received_on' => ['date', false], 'batch_quantity' => ['decimal', false]],
         'articles' => ['reference' => ['text', true], 'name' => ['text', false], 'family' => ['text', false], 'client' => ['text', false], 'material' => ['text', false], 'quantity_per_piece' => ['decimal', false]],
         'orders' => ['order_number' => ['text', true], 'client' => ['text', true], 'article' => ['text', true], 'quantity' => ['integer', true], 'unit_price' => ['decimal', false],
-            'ordered_on' => ['date', false], 'due_on' => ['date', false]],
+            'ordered_on' => ['date', false], 'due_on' => ['date', false], 'currency' => ['text', false]],
         'manufacturing_orders' => ['order_number' => ['text', true], 'article' => ['text', true], 'quantity_planned' => ['integer', true], 'quantity_produced' => ['integer', false],
             'customer_order' => ['text', false], 'client' => ['text', false], 'started_on' => ['date', false], 'finished_on' => ['date', false],
             'step' => ['text', false], 'site' => ['text', false], 'pieces_done' => ['integer', false], 'material' => ['text', false], 'consumed_quantity' => ['decimal', false], 'batch_number' => ['text', false],
@@ -497,6 +497,8 @@ final class ImportEngine
         $clientId = $this->party(ProductionClient::class, $v['client'], 'clients', $also);
         $outcome = $this->upsert(CustomerOrder::class, ['order_number' => $v['order_number']], array_filter([
             'production_client_id' => $clientId, 'ordered_on' => $v['ordered_on'], 'due_on' => $v['due_on'],
+            // Its prices are in this currency (the ERP's invoices in euros, say); none said: the company's.
+            'currency_code' => $this->currency($v['currency']),
         ], fn ($value) => $value !== null));
         $order = CustomerOrder::query()->where('order_number', $v['order_number'])->firstOrFail();
         $articleId = $this->article($v['article'], $clientId, $also);

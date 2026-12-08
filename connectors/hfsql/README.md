@@ -13,6 +13,7 @@ Sends the data of a DIVA ERP database (HFSQL, PC SOFT) to DivaWaste, automatical
 | `Matelas` (+ `DetTailleMatela`, `OrdreCoupeOF` for its OF) | The spreads of the OF's cutting tab: fabric, length of a layer, plies, laize, cut date |
 | `Colis` → `Expedition` | Produced lots: one per OF and shipment, its pieces, delivered on the shipment date |
 | `DetailCmdSSTraitance` → `CmdSSTraitance` | OF expenses (subcontracting): price of a piece × pieces the OF shipped, one per OF and subcontracting order (when prices are sent) |
+| `LigneFac` → `Facture`, else `Article.PrixFac` | The selling price of each OF (when prices are sent): a client order of its own, `CMD-<OF>`, its client, article and pieces, at the price its article was invoiced at when it was made (the last invoice up to its last shipment, else its end, else its start; none before: the first after), else the article's price; in the invoice's currency. The OF names the order: its revenue and gain are known. DivaWaste counts them only when the company's currency is the same (EUR for DIVA ERP's invoices) |
 | `MvtStock` type 1 + `MP_Lot` (named after its purchase order `CmdAchat`) | Received lots, with the supplier of the order and a price: the order line, else the last purchase invoice (`LigneAchat`) up to the reception, else the supplier's last price (`FournisseurMP`), else the value of the material sheet |
 | `MvtStock` types 6, 7 (issues) less 14, 15, 17 (returns), per OF and material; type 21 for a roll sent to a subcontractor that the cutting room never cut (each such move once: the ERP writes it twice) | Consumption of the OFs. Type 20 (rolls sent to the cutting room) is a transfer: the roll counts by its type 7, the metres it really gave |
 | `MvtStock` type 23 into store 18 "MAGASIN VALORISATION DES DECHETS" | Waste lots: the offcut, its fabric and its length; DivaWaste weighs it as an estimate, metres × laize × grammage (an offcut sent before without a weight takes it when sent again) |
@@ -65,7 +66,7 @@ Without the window: `DivaWasteConnector.ps1` takes the same `config.json` (comma
 | `fabric_family` | The family of fabrics: a fabric without a unit is in metres, and its offcuts are `waste.waste_type` |
 | `natures` | DivaWaste nature of each family (`tissu`, `fil`, `fourniture`, `emballage`, `chimique`, `autre`) |
 | `materials_scope` | `used`: only the materials of the articles, OFs, receptions and offcuts sent; `all`: every one of the families |
-| `send_prices` | Prices of the received lots (the API key needs the right to see costs) |
+| `send_prices` | Prices of the received lots, subcontracting expenses and selling prices of the OFs (the API key needs the right to see costs) |
 | `currencies` | ERP currency id (`Devise`) → ISO code |
 | `default_currency` | Currency of a price whose ERP currency is not known |
 | `waste.stores` / `waste.movement_types` | The store(s) of waste and the movement type(s) that put offcuts there (18 / 23 in DIVA ERP), chosen in the window; none chosen: no offcut is sent |

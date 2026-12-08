@@ -36,14 +36,15 @@ try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { 
 if ($Config -eq '') { $Config = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'config.json' }
 Set-StrictMode -Version 1.0
 $Invariant = [Globalization.CultureInfo]::InvariantCulture
-$Targets = @('suppliers', 'clients', 'materials', 'articles', 'manufacturing_orders', 'of_sizes', 'spreads', 'produced_lots', 'received_lots', 'consumptions', 'expenses', 'waste_lots')
+$Targets = @('suppliers', 'clients', 'materials', 'articles', 'orders', 'manufacturing_orders', 'of_sizes', 'spreads', 'produced_lots', 'received_lots', 'consumptions', 'expenses', 'waste_lots')
 # DivaWaste's fields for each target, in the order of the file sent (docs: GET /api/v1/production/imports/targets).
 $Fields = @{
     suppliers            = @('code', 'name', 'email', 'phone')
     clients              = @('code', 'name', 'email', 'phone')
     materials            = @('reference', 'name', 'category', 'nature', 'unit', 'supplier', 'waste_type', 'width_cm', 'grammage_gsm', 'grammage_estimated')
     articles             = @('reference', 'name', 'family', 'client', 'material', 'quantity_per_piece')
-    manufacturing_orders = @('order_number', 'article', 'quantity_planned', 'client', 'started_on', 'finished_on', 'status')
+    orders               = @('order_number', 'client', 'article', 'quantity', 'unit_price', 'ordered_on', 'currency')
+    manufacturing_orders = @('order_number', 'article', 'quantity_planned', 'client', 'started_on', 'finished_on', 'status', 'customer_order')
     of_sizes             = @('manufacturing_order', 'size', 'quantity')
     spreads              = @('manufacturing_order', 'material', 'length_m', 'layers_planned', 'layers_done', 'width_cm', 'cut_on', 'notes', 'external_reference')
     produced_lots        = @('lot_number', 'manufacturing_order', 'quantity', 'produced_on', 'status', 'delivered_on', 'external_reference')
@@ -55,11 +56,11 @@ $Fields = @{
 # What makes a line the same line from one run to the next.
 $Keys = @{
     suppliers = @('code'); clients = @('code'); materials = @('reference'); articles = @('reference', 'material')
-    manufacturing_orders = @('order_number'); received_lots = @('material', 'batch_number'); consumptions = @('manufacturing_order', 'material'); waste_lots = @('external_reference')
+    orders = @('order_number'); manufacturing_orders = @('order_number'); received_lots = @('material', 'batch_number'); consumptions = @('manufacturing_order', 'material'); waste_lots = @('external_reference')
     of_sizes = @('manufacturing_order', 'size'); spreads = @('external_reference'); produced_lots = @('lot_number'); expenses = @('manufacturing_order', 'reference')
 }
 # What the lines of a target are known by in the targets after it (a material by its reference, an OF by its number).
-$Names = @{ suppliers = 'code'; clients = 'code'; materials = 'reference'; articles = 'reference'; manufacturing_orders = 'order_number' }
+$Names = @{ suppliers = 'code'; clients = 'code'; materials = 'reference'; articles = 'reference'; orders = 'order_number'; manufacturing_orders = 'order_number' }
 # Refusals written in the log, for each target; all of them go to logs\refused-<target>.csv.
 $LoggedRefusals = 20
 
@@ -355,6 +356,56 @@ function Read-Erp {
     $currencies = @{}
     foreach ($r in (Invoke-Query 'SELECT IDTauxChange, IDDevise FROM TauxChange').Rows) {
         $code = $Settings.currencies.([string]$r.IDDevise); if ($code) { $currencies[[string]$r.IDTauxChange] = $code }
+    }
+
+    # Selling prices. The ERP has no order per OF and invoices articles, not OFs: an OF with a price becomes a client order of
+    # its own (CMD-<OF>), its client, its article, its pieces, at the price the article was invoiced at when the OF was made
+    # (the last invoice up to its last shipment, else its end, else its start; none before: the first after), else at the
+    # article's price (PrixFac, which the ERP keeps at the last invoiced one). The OF names that order: its gain is known.
+    if ($Settings.send_prices -and $ofIn -ne '') {
+        $artIn = (@($ofRows.Rows | ForEach-Object { [int]$_.IDArticle }) | Sort-Object -Unique) -join ', '
+        $sold = @{}   # IDArticle -> invoiced prices, oldest first
+        $rates = @{}
+        foreach ($r in (Invoke-Query "SELECT l.IDArticle, l.PrixVente, l.Remise, f.DateFacture, f.IDTauxChange FROM LigneFac l JOIN Facture f ON f.IDFacture = l.IDFacture WHERE l.PrixVente > 0 AND l.IDArticle IN ($artIn) ORDER BY f.DateFacture").Rows) {
+            $price = [double]$r.PrixVente
+            if ($r.Remise -isnot [DBNull] -and [double]$r.Remise -gt 0) { $price = $price * (1 - [double]$r.Remise / 100) }
+            if (-not $sold.ContainsKey([string]$r.IDArticle)) { $sold[[string]$r.IDArticle] = New-Object Collections.ArrayList }
+            [void]$sold[[string]$r.IDArticle].Add(@{ on = $r.DateFacture; price = $price; rate = [string]$r.IDTauxChange })
+            $rates[[string]$r.IDTauxChange] = [int]$rates[[string]$r.IDTauxChange] + 1
+        }
+        # A price of the article sheet is in the currency the company invoices in.
+        $usual = [string]$Settings.default_currency
+        $mostUsed = @($rates.GetEnumerator() | Sort-Object Value -Descending)
+        if ($mostUsed.Count -gt 0 -and $currencies.ContainsKey([string]$mostUsed[0].Key)) { $usual = $currencies[[string]$mostUsed[0].Key] }
+        $sheet = @{}
+        foreach ($r in (Invoke-Query "SELECT IDArticle, PrixFac FROM Article WHERE PrixFac > 0 AND IDArticle IN ($artIn)").Rows) { $sheet[[string]$r.IDArticle] = [double]$r.PrixFac }
+        $ofRow = @{}; foreach ($row in $rows.manufacturing_orders) { $ofRow[[string]$row.order_number] = $row }
+        foreach ($r in $ofRows.Rows) {
+            $id = [string]$r.IDOFabrication
+            if (-not $ofs.ContainsKey($id)) { continue }
+            $row = $ofRow[[string]$ofs[$id]]
+            if ($null -eq $row -or [string]$row.client -eq '') { continue }
+            $when = $null
+            if ($boxed.ContainsKey($id) -and $boxed[$id].last -gt [DateTime]::MinValue) { $when = $boxed[$id].last }
+            elseif ($r.DtFin -is [DateTime] -and $r.DtFin.Year -gt 1990) { $when = $r.DtFin }
+            elseif ($r.DtDebut -is [DateTime] -and $r.DtDebut.Year -gt 1990) { $when = $r.DtDebut }
+            $price = $null; $currency = $usual
+            $invoiced = $sold[[string]$r.IDArticle]
+            if ($null -ne $invoiced) {
+                $pick = $invoiced[$invoiced.Count - 1]
+                if ($null -ne $when) {
+                    $pick = $invoiced[0]
+                    foreach ($i in $invoiced) { if ($i.on -is [DateTime] -and $i.on -le $when) { $pick = $i } }
+                }
+                $price = $pick.price
+                if ($currencies.ContainsKey($pick.rate)) { $currency = $currencies[$pick.rate] }
+            } elseif ($sheet.ContainsKey([string]$r.IDArticle)) { $price = $sheet[[string]$r.IDArticle] }
+            if ($null -eq $price) { continue }
+            $order = 'CMD-' + $row.order_number
+            [void]$rows.orders.Add([ordered]@{ order_number = $order; client = $row.client; article = $row.article; quantity = $row.quantity_planned
+                unit_price = (Text ([math]::Round($price, 4))); ordered_on = $row.started_on; currency = $currency })
+            $row['customer_order'] = $order
+        }
     }
     # A lot of the ERP is named after its purchase order: the order gives the supplier, and the price of its line.
     $orders = @{}

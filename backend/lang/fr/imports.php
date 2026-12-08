@@ -21,7 +21,7 @@ return [
         ],
         'orders' => [
             'order_number' => 'N° de commande', 'client' => 'Client', 'article' => 'Article', 'quantity' => 'Quantité', 'unit_price' => 'Prix de vente unitaire HT',
-            'ordered_on' => 'Date de commande', 'due_on' => 'Date de livraison',
+            'ordered_on' => 'Date de commande', 'due_on' => 'Date de livraison', 'currency' => 'Devise des prix',
         ],
         'manufacturing_orders' => [
             'order_number' => 'N° d\'OF', 'article' => 'Article', 'quantity_planned' => 'Quantité prévue', 'quantity_produced' => 'Quantité produite',

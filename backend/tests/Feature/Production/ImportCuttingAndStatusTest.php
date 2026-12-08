@@ -73,22 +73,43 @@ class ImportCuttingAndStatusTest extends TestCase
         $this->assertSame(3, DB::table('sizes')->where('company_id', $this->company->id)->count());
     }
 
+    public function test_an_order_per_of_carries_the_price_and_its_currency(): void
+    {
+        // The ERP's selling price of an OF: an order of its own, in the currency of the invoices; the OF names it.
+        $done = $this->import('orders', 'Commande,Client,Article,Quantité,Prix,Date,Devise
+CMD-OF-1,MAISON,JEAN-501,300,12.5,01/09/2026,eur
+',
+            ['order_number' => 0, 'client' => 1, 'article' => 2, 'quantity' => 3, 'unit_price' => 4, 'ordered_on' => 5, 'currency' => 6]);
+        $this->assertSame([], $done['errors']);
+        $this->import('manufacturing_orders', 'OF,Article,Quantité,Commande
+OF-1,JEAN-501,300,CMD-OF-1
+', ['order_number' => 0, 'article' => 1, 'quantity_planned' => 2, 'customer_order' => 3]);
+
+        $order = DB::table('customer_orders')->where('order_number', 'CMD-OF-1')->first();
+        $this->assertSame(['EUR', '12.5000'], [$order->currency_code, (string) DB::table('customer_order_lines')->where('customer_order_id', $order->id)->value('unit_price')]);
+        $this->assertSame((int) $order->id, (int) DB::table('production_orders')->where('order_number', 'OF-1')->value('customer_order_id'));
+        $refused = $this->import('orders', 'Commande,Client,Article,Quantité,Devise
+CMD-2,MAISON,JEAN-501,1,XYZ
+', ['order_number' => 0, 'client' => 1, 'article' => 2, 'quantity' => 3, 'currency' => 4]);
+        $this->assertCount(1, $refused['errors']);
+    }
+
     public function test_an_estimated_grammage_never_replaces_a_given_one(): void
     {
         $mapping = ['reference' => 0, 'grammage_gsm' => 1, 'grammage_estimated' => 2];
         $grammage = fn () => DB::table('raw_materials')->where('reference', 'TIS-01')->first(['grammage_gsm', 'grammage_estimated']);
 
-        $this->import('materials', "Référence,Grammage,Estimé
+        $this->import('materials', 'Référence,Grammage,Estimé
 TIS-01,250,oui
-", $mapping);
+', $mapping);
         $this->assertEquals(['250.00', 1], array_values((array) $grammage()));
         // Given: it replaces the estimate. Estimated again: the given one stays.
-        $this->import('materials', "Référence,Grammage,Estimé
+        $this->import('materials', 'Référence,Grammage,Estimé
 TIS-01,180,non
-", $mapping);
-        $this->import('materials', "Référence,Grammage,Estimé
+', $mapping);
+        $this->import('materials', 'Référence,Grammage,Estimé
 TIS-01,250,oui
-", $mapping);
+', $mapping);
         $this->assertEquals(['180.00', 0], array_values((array) $grammage()));
 
         // Saved from its form as it was, an estimate stays one; changed, it is the fabric's.
