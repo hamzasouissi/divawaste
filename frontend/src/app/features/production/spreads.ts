@@ -61,7 +61,7 @@ const NEW = 'new:';
             <div class="facts">
               @if (f.material.width_cm && f.material.grammage_gsm) {
                 <span class="fact">{{ t('production.cutting.laize') }} <b>{{ +f.material.width_cm | dwNumber: 1 }} cm</b></span>
-                <span class="fact"><b>{{ +f.material.grammage_gsm | dwNumber: 1 }} g/m²</b></span>
+                <span class="fact" [class.warn]="f.material.grammage_estimated" [title]="f.material.grammage_estimated ? t('production.cutting.grammageEstimated') : ''"><b>@if (f.material.grammage_estimated) { ≈ }{{ +f.material.grammage_gsm | dwNumber: 1 }} g/m²</b>@if (f.material.grammage_estimated) { {{ t('production.cutting.estimated') }} }</span>
               } @else {
                 <span class="fact warn"><dw-icon>warning</dw-icon>{{ t('production.cutting.noWidth') }}</span>
               }

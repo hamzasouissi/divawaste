@@ -125,6 +125,36 @@ class LotImportTest extends TestCase
         $this->assertStringContainsString('INCONNUE', $result['errors'][0]['message']);
     }
 
+    public function test_an_offcut_is_weighed_from_its_fabric_once_its_laize_and_grammage_are_known(): void
+    {
+        $fabric = $this->tenant()->runAs($this->company, fn () => RawMaterial::query()->create(['reference' => 'MTCT0050', 'name' => 'Nepal',
+            'unit_id' => DB::table('units')->where('code', 'm')->value('id')]));
+        $file = fn (string $csv) => UploadedFile::fake()->createWithContent('coupons.csv', $csv);
+        $mapping = ['site' => 0, 'waste_type' => 1, 'material' => 2, 'material_quantity' => 3, 'material_unit' => 4, 'external_reference' => 5];
+        $run = fn (string $csv) => $this->withToken($this->tokenFor($this->operator, $this->company))
+            ->post('/api/v1/production/imports/run', ['target' => 'waste_lots', 'file' => $file($csv), 'mapping' => $mapping], ['Accept' => 'application/json'])->assertOk()->json('data');
+        $first = "Site,Type,Matière,Quantité,Unité,Réf
+SFX,CHUTES,MTCT0050,2,m,HF-MVT-1
+";
+
+        // Its fabric without a grammage: the offcut waits for its weight.
+        $this->assertSame(1, $run($first)['created']);
+        $this->assertNull($this->tenant()->runAs($this->company, fn () => WasteLot::query()->sole())->net_weight_kg);
+
+        // 2 m × 1.50 m × 250 g/m² = 0.75 kg: the offcut read again takes it, an estimate kept in its history; a new one comes with it.
+        $this->tenant()->runAs($this->company, fn () => $fabric->update(['width_cm' => 150, 'grammage_gsm' => 250, 'grammage_estimated' => true]));
+        $again = $run($first."SFX,CHUTES,MTCT0050,4,m,HF-MVT-2
+");
+        $this->assertSame([1, 1], [$again['created'], $again['updated']]);
+        $lots = $this->tenant()->runAs($this->company, fn () => WasteLot::query()->orderBy('id')->get());
+        $this->assertSame([['0.750', 'estimated'], ['1.500', 'estimated']], $lots->map(fn (WasteLot $lot) => [$lot->net_weight_kg, $lot->weight_basis])->all());
+        $this->assertSame(['created', 'weighed', 'created'], DB::table('waste_lot_events')->orderBy('id')->pluck('event_type')->all());
+
+        // Weighed, it is left as it is.
+        $this->assertSame(2, $run($first."SFX,CHUTES,MTCT0050,4,m,HF-MVT-2
+")['unchanged']);
+    }
+
     public function test_who_creates_no_lot_imports_none(): void
     {
         $viewer = $this->makeMember($this->company, ['management_viewer' => null]);

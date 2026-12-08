@@ -41,7 +41,7 @@ $Targets = @('suppliers', 'clients', 'materials', 'articles', 'manufacturing_ord
 $Fields = @{
     suppliers            = @('code', 'name', 'email', 'phone')
     clients              = @('code', 'name', 'email', 'phone')
-    materials            = @('reference', 'name', 'category', 'nature', 'unit', 'supplier', 'waste_type', 'width_cm')
+    materials            = @('reference', 'name', 'category', 'nature', 'unit', 'supplier', 'waste_type', 'width_cm', 'grammage_gsm', 'grammage_estimated')
     articles             = @('reference', 'name', 'family', 'client', 'material', 'quantity_per_piece')
     manufacturing_orders = @('order_number', 'article', 'quantity_planned', 'client', 'started_on', 'finished_on', 'status')
     of_sizes             = @('manufacturing_order', 'size', 'quantity')
@@ -50,7 +50,7 @@ $Fields = @{
     expenses             = @('manufacturing_order', 'reference', 'description', 'amount', 'category', 'incurred_on', 'currency')
     received_lots        = @('material', 'batch_number', 'supplier', 'received_on', 'batch_quantity', 'unit_price', 'currency', 'external_reference')
     consumptions         = @('manufacturing_order', 'material', 'consumed_quantity', 'consumed_on')
-    waste_lots           = @('site', 'zone', 'waste_type', 'material', 'material_quantity', 'material_unit', 'generated_at', 'manufacturing_order', 'notes', 'external_reference')
+    waste_lots           = @('site', 'zone', 'waste_type', 'material', 'material_quantity', 'material_unit', 'weight_estimated', 'generated_at', 'manufacturing_order', 'notes', 'external_reference')
 }
 # What makes a line the same line from one run to the next.
 $Keys = @{
@@ -209,7 +209,7 @@ function Read-Erp {
     $clientCodes = @{}
     foreach ($r in (Invoke-Query 'SELECT IDClient, Code FROM Client').Rows) { $code = Text $r.Code; if ($code -eq '') { $code = 'CL' + $r.IDClient }; $clientCodes[[string]$r.IDClient] = $code }
 
-    foreach ($r in (Invoke-Query "SELECT p.IDMP, p.CodeMP, p.Description, p.Unite, p.IDMPFamille, p.Dimensions, p.Valeur, f.Famille, s.Code AS supplier FROM MP p LEFT JOIN MP_Famille f ON f.IDMPFamille = p.IDMPFamille LEFT JOIN Fournisseur s ON s.IDFournisseur = p.IDFournisseurDFT WHERE p.IDMPFamille IN ($Families) ORDER BY p.IDMP").Rows) {
+    foreach ($r in (Invoke-Query "SELECT p.IDMP, p.CodeMP, p.Description, p.Composition, p.Unite, p.IDMPFamille, p.IDMPSFamille, p.Dimensions, p.Valeur, f.Famille, s.Code AS supplier FROM MP p LEFT JOIN MP_Famille f ON f.IDMPFamille = p.IDMPFamille LEFT JOIN Fournisseur s ON s.IDFournisseur = p.IDFournisseurDFT WHERE p.IDMPFamille IN ($Families) ORDER BY p.IDMP").Rows) {
         $mp[[string]$r.IDMP] = $r
     }
     $materialRef = { param($id) if ($mp.ContainsKey([string]$id)) { $needed[[string]$id] = $true; return (Reference 'materials' $id (Text $mp[[string]$id].CodeMP) 'MP-') } return $null }
@@ -323,8 +323,19 @@ function Read-Erp {
     # Consumption of an OF: what left for it (trims, rolls) less what came back.
     if ($ofs.Count -gt 0) {
         $consumed = @{}
-        foreach ($m in (Invoke-Query "SELECT IDOFabrication, IDMP, TYPE, Qtte, DATE FROM MvtStock WHERE TYPE IN (6, 7, 14, 15, 17) AND IDOFabrication > 0 AND DATE >= $SinceSql").Rows) {
+        $moves = Invoke-Query "SELECT IDOFabrication, IDMP, IDMP_Conteneur, TYPE, Qtte, DATE FROM MvtStock WHERE TYPE IN (6, 7, 14, 15, 17, 21) AND IDOFabrication > 0 AND DATE >= $SinceSql"
+        # A roll sent to a subcontractor (21) that the cutting room never cut (no 7 for it) was cut there: it counts once, the ERP
+        # writing each of these moves twice. One cut here is counted by its 7, the metres it really gave.
+        $cutHere = @{}; foreach ($m in $moves.Rows) { if ([int]$m.TYPE -eq 7) { $cutHere[[string]$m.IDMP_Conteneur] = $true } }
+        $sentOut = @{}
+        foreach ($m in $moves.Rows) {
             if (-not $ofs.ContainsKey([string]$m.IDOFabrication)) { continue }
+            if ([int]$m.TYPE -eq 21) {
+                if ([int]$m.IDMP_Conteneur -le 0 -or $cutHere.ContainsKey([string]$m.IDMP_Conteneur)) { continue }
+                $move = "$($m.IDMP_Conteneur)|$($m.IDOFabrication)|$($m.Qtte)|$(Day $m.DATE)"
+                if ($sentOut.ContainsKey($move)) { continue }
+                $sentOut[$move] = $true
+            }
             $key = "$($m.IDOFabrication)|$($m.IDMP)"
             $q = [double]$m.Qtte; if (@(14, 15, 17) -contains [int]$m.TYPE) { $q = -$q }
             if (-not $consumed.ContainsKey($key)) { $consumed[$key] = @{ qty = 0.0; last = [DateTime]::MinValue } }
@@ -420,6 +431,7 @@ function Read-Erp {
     # the length of a layer, the plies, the laize.
     $spreadOf = @{}
     $weights = @{}
+    $laizes = @{}   # IDMP -> the laizes its spreads were laid at
     foreach ($d in (Invoke-Query "SELECT d.IDMatela, d.IDOFabrication, d.Qtte FROM DetTailleMatela d JOIN Matelas m ON m.IDMatela = d.IDMatela WHERE d.IDOFabrication > 0 AND m.DATE >= $SinceSql").Rows) {
         $key = "$($d.IDMatela)|$($d.IDOFabrication)"
         $weights[$key] = [double]$weights[$key] + [double]$d.Qtte + 0.001
@@ -435,7 +447,9 @@ function Read-Erp {
         if ($length -le 0 -or $length -gt 100 -or $plies -lt 1 -or -not $mp.ContainsKey([string]$s.IDMP)) { continue }
         # A spread is laid in a fabric counted in metres.
         if ((Unit (Text $mp[[string]$s.IDMP].Unite) ([int]$mp[[string]$s.IDMP].IDMPFamille)) -ne 'm') { continue }
-        $width = ''; if ($s.Largeur -isnot [DBNull] -and [double]$s.Largeur -gt 0) { $width = Text ([math]::Round([double]$s.Largeur * 100, 2)) }
+        # The laize is kept in metres, sometimes typed in centimetres (159 for 1.59 m): no fabric is 5 m wide.
+        $width = ''; if ($s.Largeur -isnot [DBNull] -and [double]$s.Largeur -gt 0) { $laize = [double]$s.Largeur; if ($laize -le 5) { $laize = $laize * 100 }; $width = Text ([math]::Round($laize, 2)) }
+        if ($width -ne '') { if (-not $laizes.ContainsKey([string]$s.IDMP)) { $laizes[[string]$s.IDMP] = New-Object Collections.Generic.List[double] }; $laizes[[string]$s.IDMP].Add([double]$width) }
         $note = (Text $s.NumMatela); if ((Text $s.Observations) -ne '') { $note = ($note + ' - ' + (Text $s.Observations)) }; if ($note.Length -gt 500) { $note = $note.Substring(0, 500) }
         [void]$rows.spreads.Add([ordered]@{ manufacturing_order = $ofs[$of]; material = (& $materialRef $s.IDMP); length_m = (Text ([math]::Round($length, 3))); layers_planned = [string]$plies
             layers_done = [string]$plies; width_cm = $width; cut_on = (Day $s.DATE); notes = $note; external_reference = ('HF-MTL-' + $s.IDMatela) })
@@ -480,8 +494,39 @@ function Read-Erp {
         $of = ''; if ($ofs.ContainsKey([string]$m.IDOFabrication)) { $of = $ofs[[string]$m.IDOFabrication] }
         $note = (('Coupon ERP, rouleau ' + (Text $m.NumConteneur) + ', lot ' + (Text $m.NumLot)).Trim(', '))
         [void]$rows.waste_lots.Add([ordered]@{ site = [string]$w.site; zone = [string]$w.zone; waste_type = [string]$w.waste_type; material = $(if ($null -eq $material) { '' } else { $material })
-            material_quantity = $(if ($null -eq $material) { '' } else { Text $m.Qtte }); material_unit = $unit; generated_at = (Day $m.DATE); manufacturing_order = $of
+            material_quantity = $(if ($null -eq $material) { '' } else { Text $m.Qtte }); material_unit = $unit; weight_estimated = 'oui'; generated_at = (Day $m.DATE); manufacturing_order = $of
             notes = $note; external_reference = ('HF-MVT-' + $m.IDMvtStock) })
+    }
+
+    # The grammage of a fabric, when its name or composition gives it ("CORDURA 245g", "60GR", "250g/m²"); else the one of the
+    # same quality of the supplier, the fabric's other colours ("EN080-75-148" and "EN080-87-148": EN080).
+    $grams = '(\d{2,3}(?:[.,]\d+)?)\s*(?:G|GR|GRS|GRM|GSM|GRAMMES?)(?:\s*/\s*M\s*[²2]?)?(?![A-Z])'
+    $quality = '^\s*([A-Z]{2}\d{3})-'
+    $gsm = @{}; $byQuality = @{}
+    foreach ($id in $mp.Keys) {
+        $r = $mp[$id]
+        if ([int]$r.IDMPFamille -ne [int]$Settings.fabric_family) { continue }
+        if (((Text $r.Description) + ' ' + (Text $r.Composition)).ToUpper() -match $grams) {
+            $value = [double]$Matches[1].Replace(',', '.')
+            if ($value -ge 20 -and $value -le 800) {
+                $gsm[$id] = $value
+                if ((Text $r.Description).ToUpper() -match $quality) { if (-not $byQuality.ContainsKey($Matches[1])) { $byQuality[$Matches[1]] = @() }; $byQuality[$Matches[1]] += $value }
+            }
+        }
+    }
+    foreach ($id in $mp.Keys) {
+        if ($gsm.ContainsKey($id) -or [int]$mp[$id].IDMPFamille -ne [int]$Settings.fabric_family) { continue }
+        if ((Text $mp[$id].Description).ToUpper() -match $quality -and $byQuality.ContainsKey($Matches[1])) { $gsm[$id] = [math]::Round(($byQuality[$Matches[1]] | Measure-Object -Average).Average) }
+    }
+
+    # Else a typical grammage of its sub-family (a lining, an interlining, a knit…), sent as an estimate: the one a person gives in
+    # DivaWaste replaces it, and is never replaced by it.
+    $typical = @{ '1' = 80; '2' = 380; '3' = 40; '4' = 100; '5' = 180; '6' = 300; '7' = 240; '8' = 200; '21' = 250; '24' = 200; '33' = 350; '39' = 120
+        '40' = 100; '41' = 300; '54' = 200; '57' = 400; '58' = 150; '94' = 180; '107' = 150; '108' = 200 }
+    $typicalDefault = 200
+    if ($null -ne $Settings.typical_grammage) {
+        if ($null -ne $Settings.typical_grammage.by_subfamily) { foreach ($p in $Settings.typical_grammage.by_subfamily.PSObject.Properties) { $typical[[string]$p.Name] = [double]$p.Value } }
+        if ($null -ne $Settings.typical_grammage.default) { $typicalDefault = [double]$Settings.typical_grammage.default }
     }
 
     # The materials: those the rest uses, or every one of the families chosen.
@@ -493,10 +538,20 @@ function Read-Erp {
         $wasteType = ''; if ($family -eq [int]$Settings.fabric_family) { $wasteType = [string]$w.waste_type }
         $name = Text $r.Description; if ($name -eq '') { $name = Text $r.CodeMP }
         # The width of a fabric, when its sheet gives one ("137CM", "140/145": the first figure).
+        # Else the laize it is cut at (the most common of its spreads), else the one its name ends with ("TS140-75-140", "157CM").
         $width = ''
-        if ($family -eq [int]$Settings.fabric_family -and (Text $r.Dimensions) -match '^\s*(\d{2,3}(?:[.,]\d+)?)') { $width = $Matches[1].Replace(',', '.') }
+        $fabric = $family -eq [int]$Settings.fabric_family
+        if ($fabric -and (Text $r.Dimensions) -match '^\s*(\d{2,3}(?:[.,]\d+)?)') { $width = $Matches[1].Replace(',', '.') }
+        elseif ($fabric -and $laizes.ContainsKey($id)) { $width = Text (@($laizes[$id] | Group-Object | Sort-Object Count -Descending)[0].Group[0]) }
+        elseif ($fabric -and ((Text $r.Description).ToUpper() -match '^\s*[A-Z]{2}\d{3}-[^-\s]+-(\d{2,3})\b' -or (Text $r.Description).ToUpper() -match '\b(\d{2,3})\s*CM\b') -and [int]$Matches[1] -ge 80 -and [int]$Matches[1] -le 330) { $width = $Matches[1] }
+        $grammage = ''; $estimated = ''
+        if ($gsm.ContainsKey($id)) { $grammage = Text $gsm[$id]; $estimated = 'non' }
+        elseif ($fabric -and (Unit (Text $r.Unite) $family) -eq 'm') {
+            $grammage = Text $(if ($typical.ContainsKey([string]$r.IDMPSFamille)) { $typical[[string]$r.IDMPSFamille] } else { $typicalDefault }); $estimated = 'oui'
+        }
         [void]$rows.materials.Add([ordered]@{ reference = (Reference 'materials' $id (Text $r.CodeMP) 'MP-'); name = $name; category = (Text $r.Famille); nature = $nature
-            unit = (Unit (Text $r.Unite) $family); supplier = (Text $r.supplier); waste_type = $wasteType; width_cm = $width })
+            unit = (Unit (Text $r.Unite) $family); supplier = (Text $r.supplier); waste_type = $wasteType; width_cm = $width
+            grammage_gsm = $grammage; grammage_estimated = $estimated })
     }
     return $rows
 }

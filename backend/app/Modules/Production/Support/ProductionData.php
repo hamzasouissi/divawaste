@@ -120,7 +120,7 @@ final class ProductionData
             'supplier' => $this->named('production_suppliers', $material->production_supplier_id),
             'unit' => $this->codes->code('units', $material->unit_id),
             'color_family' => $this->codes->code('color_families', $material->color_family_id), 'color_label' => $material->color_label,
-            'grammage_gsm' => $material->grammage_gsm, 'width_cm' => $material->width_cm, 'composition' => $material->composition ?? [],
+            'grammage_gsm' => $material->grammage_gsm, 'grammage_estimated' => (bool) $material->getAttribute('grammage_estimated'), 'width_cm' => $material->width_cm, 'composition' => $material->composition ?? [],
             // What it is (fabric, thread, trim, packaging, chemical, other) and, counted in pieces, what one piece weighs.
             'kind' => $material->getAttribute('kind'), 'unit_weight_kg' => $material->getAttribute('unit_weight_kg') === null ? null : bcadd((string) $material->getAttribute('unit_weight_kg'), '0', 6),
             // The waste it leaves, each type with its calculation: its own, or for a fabric the company's cutting scraps (inherited).

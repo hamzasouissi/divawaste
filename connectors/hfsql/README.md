@@ -6,7 +6,7 @@ Sends the data of a DIVA ERP database (HFSQL, PC SOFT) to DivaWaste, automatical
 |---|---|
 | `Fournisseur` | Suppliers |
 | `Client` | Clients |
-| `MP` + `MP_Famille` (fabric, trims, packaging, raw material families) | Raw materials, with their unit, nature and, for a fabric, its width (`Dimensions`) |
+| `MP` + `MP_Famille` (fabric, trims, packaging, raw material families) | Raw materials, with their unit, nature and, for a fabric, its width (`Dimensions`) and its grammage: written in its name or composition ("245g", "60GR", "250g/m²"), else that of the same supplier quality in another colour (`EN080-75-148` and `EN080-87-148`). Else a typical grammage of its sub-family (`MP_SFamille`: lining 80, interlining 40, knit 180, woven 240…, `typical_grammage` in the configuration), sent as an estimate: shown "≈", replaced by one typed in DivaWaste and never replacing it. The laize: `Dimensions`, else the one its spreads are laid at, else the one its name ends with |
 | `Article` + `Nomenclature` (articles of the OFs sent) | Articles and their bill of materials (a material listed twice: quantities added) |
 | `OFabrication` (started or created since `since`) | OFs, with their status: completed when closed (`CloturerLe`), when every planned piece was shipped, or at a finishing stage (`IDStepOF`, `of_steps.completed`); in progress when some pieces left or at any other stage; else planned. A completed OF ends on its end date, else its closing day, else its last shipment |
 | `DetOFTaille` | The size run of each OF (pieces per size); new sizes join the company's sizes |
@@ -14,8 +14,8 @@ Sends the data of a DIVA ERP database (HFSQL, PC SOFT) to DivaWaste, automatical
 | `Colis` → `Expedition` | Produced lots: one per OF and shipment, its pieces, delivered on the shipment date |
 | `DetailCmdSSTraitance` → `CmdSSTraitance` | OF expenses (subcontracting): price of a piece × pieces the OF shipped, one per OF and subcontracting order (when prices are sent) |
 | `MvtStock` type 1 + `MP_Lot` (named after its purchase order `CmdAchat`) | Received lots, with the supplier of the order and a price: the order line, else the last purchase invoice (`LigneAchat`) up to the reception, else the supplier's last price (`FournisseurMP`), else the value of the material sheet |
-| `MvtStock` types 6, 7 (issues) less 14, 15, 17 (returns), per OF and material | Consumption of the OFs |
-| `MvtStock` type 23 into store 18 "MAGASIN VALORISATION DES DECHETS" | Waste lots: the offcut, its fabric and its length, not weighed yet |
+| `MvtStock` types 6, 7 (issues) less 14, 15, 17 (returns), per OF and material; type 21 for a roll sent to a subcontractor that the cutting room never cut (each such move once: the ERP writes it twice) | Consumption of the OFs. Type 20 (rolls sent to the cutting room) is a transfer: the roll counts by its type 7, the metres it really gave |
+| `MvtStock` type 23 into store 18 "MAGASIN VALORISATION DES DECHETS" | Waste lots: the offcut, its fabric and its length; DivaWaste weighs it as an estimate, metres × laize × grammage (an offcut sent before without a weight takes it when sent again) |
 
 It only **reads** the ERP (SELECT) and only **calls out** to DivaWaste (HTTPS, port 443). Nothing to open on the network.
 It uses DivaWaste's import API (`POST /api/v1/production/imports/run`), the same one as the import screen: a line already
@@ -72,6 +72,7 @@ Without the window: `DivaWasteConnector.ps1` takes the same `config.json` (comma
 | `waste.site` / `waste.zone` / `waste.waste_type` | Where the offcuts go in DivaWaste (code or name); no zone: the storage area of the site |
 | `of_steps` | ERP stages (`StepOF`) that still plan an OF (`planned`) and that end it (`completed`) |
 | `subcontracting.exclude_tiers` | Subcontractors (`Tiers`) left out of the expenses: the company's own workshop |
+| `typical_grammage` | The grammage (g/m²) a fabric without one is estimated at, by ERP sub-family (`by_subfamily`), else `default` |
 | `chunk_rows` | Lines per call (500 is safe for the server's time limit) |
 
 ## Commands

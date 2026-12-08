@@ -23,6 +23,7 @@ use App\Modules\Sites\Models\Zone;
 use App\Modules\Tenancy\TenantContext;
 use App\Modules\Waste\Actions\CreateWasteLot;
 use App\Modules\Waste\Models\WasteLot;
+use App\Modules\Waste\Models\WasteLotEvent;
 use App\Modules\Waste\Requests\StoreWasteLotRequest;
 use App\Modules\Waste\Support\LotCost;
 use Carbon\CarbonImmutable;
@@ -63,7 +64,7 @@ final class ImportEngine
         'clients' => ['code' => ['text', false], 'name' => ['text', true], 'country_code' => ['text', false], 'contact_name' => ['text', false], 'email' => ['text', false], 'phone' => ['text', false]],
         'suppliers' => ['code' => ['text', false], 'name' => ['text', true], 'country_code' => ['text', false], 'contact_name' => ['text', false], 'email' => ['text', false], 'phone' => ['text', false]],
         'materials' => ['reference' => ['text', true], 'name' => ['text', false], 'category' => ['text', false], 'supplier' => ['text', false], 'unit' => ['text', false], 'color_label' => ['text', false],
-            'grammage_gsm' => ['decimal', false], 'width_cm' => ['decimal', false], 'nature' => ['text', false], 'unit_weight_kg' => ['decimal', false], 'waste_type' => ['text', false], 'batch_number' => ['text', false], 'received_on' => ['date', false], 'batch_quantity' => ['decimal', false]],
+            'grammage_gsm' => ['decimal', false], 'grammage_estimated' => ['text', false], 'width_cm' => ['decimal', false], 'nature' => ['text', false], 'unit_weight_kg' => ['decimal', false], 'waste_type' => ['text', false], 'batch_number' => ['text', false], 'received_on' => ['date', false], 'batch_quantity' => ['decimal', false]],
         'articles' => ['reference' => ['text', true], 'name' => ['text', false], 'family' => ['text', false], 'client' => ['text', false], 'material' => ['text', false], 'quantity_per_piece' => ['decimal', false]],
         'orders' => ['order_number' => ['text', true], 'client' => ['text', true], 'article' => ['text', true], 'quantity' => ['integer', true], 'unit_price' => ['decimal', false],
             'ordered_on' => ['date', false], 'due_on' => ['date', false]],
@@ -177,6 +178,7 @@ final class ImportEngine
         'unit' => ['unite', 'unit', 'um'],
         'color_label' => ['couleur', 'coloris', 'color', 'colour', 'pantone'],
         'grammage_gsm' => ['grammage', 'gsm', 'g m2', 'poids'],
+        'grammage_estimated' => ['grammage estime', 'grammage estimated'],
         'width_cm' => ['laize', 'largeur', 'width', 'laize cm', 'largeur cm'],
         'family' => ['famille', 'family', 'categorie', 'category', 'type'],
         'country_code' => ['pays', 'country', 'code pays'],
@@ -413,11 +415,18 @@ final class ImportEngine
     {
         $unit = $v['unit'] === null ? null : (self::UNITS[self::normalize($v['unit'])] ?? throw new RuntimeException(__('imports.errors.unit', ['value' => $v['unit']])));
         $existing = RawMaterial::query()->where('reference', $v['reference'])->first();
+        // A grammage the file only estimates (from the kind of fabric) never replaces one given; a given one replaces it.
+        $estimated = $v['grammage_estimated'] === null ? false
+            : (self::YES_NO[self::normalize($v['grammage_estimated'])] ?? throw new RuntimeException(__('imports.errors.yes_no', ['field' => __('imports.fields.materials.grammage_estimated'), 'value' => $v['grammage_estimated']])));
+        if ($estimated && $existing?->grammage_gsm !== null && ! $existing->grammage_estimated) {
+            $v['grammage_gsm'] = null;
+        }
         $outcome = $this->upsert(RawMaterial::class, ['reference' => $v['reference']], array_filter([
             'name' => $v['name'] ?? ($existing === null ? $v['reference'] : null),
             'production_supplier_id' => $v['supplier'] === null ? null : $this->party(ProductionSupplier::class, $v['supplier'], 'suppliers', $also),
             'unit_id' => $unit === null && $existing !== null ? null : DB::table('units')->where('code', $unit ?? 'm')->value('id'),
-            'color_label' => $v['color_label'], 'grammage_gsm' => $v['grammage_gsm'], 'width_cm' => $v['width_cm'], 'category' => $v['category'],
+            'color_label' => $v['color_label'], 'grammage_gsm' => $v['grammage_gsm'], 'grammage_estimated' => $v['grammage_gsm'] === null ? null : $estimated,
+            'width_cm' => $v['width_cm'], 'category' => $v['category'],
             'kind' => $v['nature'] === null ? null : (self::NATURES[self::normalize($v['nature'])] ?? throw new RuntimeException(__('imports.errors.nature', ['value' => $v['nature']]))),
             'unit_weight_kg' => $v['unit_weight_kg'],
         ], fn ($value) => $value !== null));
@@ -920,8 +929,8 @@ final class ImportEngine
     private function importWasteLots(array $v, array &$also): string
     {
         $actor = $this->actor ?? throw new RuntimeException(__('imports.errors.unexpected'));
-        if ($v['external_reference'] !== null && WasteLot::query()->where('extra_attributes->import_reference', $v['external_reference'])->exists()) {
-            return 'unchanged';
+        if ($v['external_reference'] !== null && ($imported = WasteLot::query()->where('extra_attributes->import_reference', $v['external_reference'])->first()) !== null) {
+            return $this->weighImported($imported, $v);
         }
         $unknown = fn (string $field, string $value) => new RuntimeException(__('imports.errors.unknown', ['what' => __("imports.fields.waste_lots.{$field}"), 'value' => $value]));
 
@@ -963,6 +972,11 @@ final class ImportEngine
             throw new RuntimeException(__('imports.errors.material_needed'));
         }
 
+        // Not weighed: metres of a fabric with its laize and grammage weigh what they weigh, an estimate.
+        if ($weight === null && ($kg = $this->fabricKg($material, $v['material_quantity'], $materialUnit)) !== null) {
+            [$weight, $estimated] = [$kg, true];
+        }
+
         $input = array_filter([
             'site' => $site->ulid, 'zone' => $zone->ulid, 'waste_type' => $type->ulid,
             'raw_material' => $material?->getAttribute('ulid'), 'material_quantity' => $v['material_quantity'], 'material_unit' => $materialUnit,
@@ -985,6 +999,46 @@ final class ImportEngine
         $this->sitesTouched[(int) $site->id] = true;
 
         return 'created';
+    }
+
+    /**
+     * A lot imported before, read again: still on site and without a weight, it takes the one the file gives, else the one
+     * its fabric gives (an estimate), recorded as a weighing; otherwise it is left as it is.
+     *
+     * @param  array<string, mixed>  $v
+     */
+    private function weighImported(WasteLot $lot, array $v): string
+    {
+        if ($lot->net_weight_kg !== null || ! $lot->status->isTransformable()) {
+            return 'unchanged';
+        }
+        $unit = $v['material_unit'] === null ? null : (self::UNITS[self::normalize($v['material_unit'])] ?? null);
+        $material = $v['material'] === null ? null : RawMaterial::query()->where('reference', $v['material'])->first();
+        $weight = $v['net_weight_kg'] ?? $this->fabricKg($material, $v['material_quantity'], $unit);
+        if ($weight === null) {
+            return 'unchanged';
+        }
+        $measured = $v['net_weight_kg'] !== null && $v['weight_estimated'] !== null && (self::YES_NO[self::normalize($v['weight_estimated'])] ?? true) === false;
+        $basis = $measured ? 'measured' : 'estimated';
+        $kg = (string) round((float) $weight, 3);
+        $lot->forceFill(['net_weight_kg' => $kg, 'weight_basis' => $basis, 'updated_by_user_id' => $this->actor?->id])->save();
+        WasteLotEvent::record($lot, 'weighed', ['weight_kg' => $kg, 'weight_source' => 'computed', 'payload' => ['previous_weight_kg' => null, 'weight_basis' => $basis],
+            'source' => $this->source, 'user_id' => $this->actor?->id]);
+        $this->sitesTouched[(int) $lot->site_id] = true;
+
+        return 'updated';
+    }
+
+    /** What metres of a fabric weigh, with its laize and grammage; null for anything else or when one is missing. */
+    private function fabricKg(?RawMaterial $material, mixed $quantity, ?string $unit): ?string
+    {
+        if ($material === null || $quantity === null) {
+            return null;
+        }
+        $unit ??= DB::table('units')->where('id', $material->getAttribute('unit_id'))->value('code');
+        $kg = $unit === 'm' ? CuttingWaste::kilograms((string) $quantity, 'm', $material->getAttribute('width_cm'), $material->getAttribute('grammage_gsm'), null) : null;
+
+        return $kg === null || bccomp($kg, '0', 3) <= 0 ? null : $kg;
     }
 
     /**

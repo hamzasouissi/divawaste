@@ -388,7 +388,7 @@ export class ExpenseDialog {
 
           <!-- Who the order is for and what it makes: the chain, left to right. -->
           <nav class="chain" [attr.aria-label]="t('production.of.chain')">
-            <span class="node"><small>{{ t('production.clients.one') }}</small><strong>{{ o.client?.name ?? '—' }}</strong></span>
+            <span class="node"><small>{{ t('production.clients.one') }}</small><strong>@if (o.client) { <a [routerLink]="['/production/clients', o.client.ulid]">{{ o.client.name }}</a> } @else { — }</strong></span>
             <dw-icon>chevron_right</dw-icon>
             <span class="node"><small>{{ t('production.orders.one') }}</small>
               @if (o.customer_order) { <a class="dw-mono" [routerLink]="['/production/orders', o.customer_order.ulid]">{{ o.customer_order.order_number }}</a> } @else { <strong>{{ t('production.of.noOrder') }}</strong> }

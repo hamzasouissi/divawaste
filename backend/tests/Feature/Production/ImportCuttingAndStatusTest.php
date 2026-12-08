@@ -73,6 +73,35 @@ class ImportCuttingAndStatusTest extends TestCase
         $this->assertSame(3, DB::table('sizes')->where('company_id', $this->company->id)->count());
     }
 
+    public function test_an_estimated_grammage_never_replaces_a_given_one(): void
+    {
+        $mapping = ['reference' => 0, 'grammage_gsm' => 1, 'grammage_estimated' => 2];
+        $grammage = fn () => DB::table('raw_materials')->where('reference', 'TIS-01')->first(['grammage_gsm', 'grammage_estimated']);
+
+        $this->import('materials', "Référence,Grammage,Estimé
+TIS-01,250,oui
+", $mapping);
+        $this->assertEquals(['250.00', 1], array_values((array) $grammage()));
+        // Given: it replaces the estimate. Estimated again: the given one stays.
+        $this->import('materials', "Référence,Grammage,Estimé
+TIS-01,180,non
+", $mapping);
+        $this->import('materials', "Référence,Grammage,Estimé
+TIS-01,250,oui
+", $mapping);
+        $this->assertEquals(['180.00', 0], array_values((array) $grammage()));
+
+        // Saved from its form as it was, an estimate stays one; changed, it is the fabric's.
+        DB::table('raw_materials')->where('reference', 'TIS-01')->update(['grammage_gsm' => 250, 'grammage_estimated' => true]);
+        $ulid = DB::table('raw_materials')->where('reference', 'TIS-01')->value('ulid');
+        $material = $this->withToken($this->tokenFor($this->admin, $this->company))->getJson("/api/v1/production/materials/{$ulid}")->assertOk()->json('data');
+        $this->assertTrue($material['grammage_estimated']);
+        $save = fn (string $gsm) => $this->withToken($this->tokenFor($this->admin, $this->company))->putJson("/api/v1/production/materials/{$ulid}",
+            ['reference' => 'TIS-01', 'name' => 'Popeline', 'unit' => 'm', 'width_cm' => '150', 'grammage_gsm' => $gsm])->assertOk()->json('data.grammage_estimated');
+        $this->assertTrue($save('250'));
+        $this->assertFalse($save('240'));
+    }
+
     public function test_spreads_are_laid_on_the_cutting_tab_once_each(): void
     {
         $file = "OF,Tissu,Longueur,Plis,Laize,Date,Matelas\nOF-1,TIS-01,2.35,40,150,14/09/2026,MTL-1\nOF-1,TIS-01,1.8,20,146,15/09/2026,MTL-2\nOF-1,BTN-01,1,1,,15/09/2026,MTL-3\n";

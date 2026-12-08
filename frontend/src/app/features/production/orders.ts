@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { FormBuilder, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
+import { FormBuilder, FormGroup, FormsModule, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router } from '@angular/router';
 import { TranslocoDirective } from '@jsverse/transloco';
 import { firstValueFrom } from 'rxjs';
@@ -370,7 +370,7 @@ export class ManufacturingOrderDialog {
 
 /** The manufacturing orders (OF), with where each one stands. */
 @Component({
-  imports: [HelpComponent, TranslocoDirective, PageHeaderComponent, ...TABLE, StatusComponent, SearchComponent, FilterBarComponent, ButtonDirective, IconComponent, DatePipe, NumberPipe, LocalizedPipe, ...SELECT],
+  imports: [HelpComponent, TranslocoDirective, FormsModule, PageHeaderComponent, ...TABLE, StatusComponent, SearchComponent, FilterBarComponent, DateComponent, ButtonDirective, IconComponent, DatePipe, NumberPipe, LocalizedPipe, ...SELECT],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <ng-container *transloco="let t">
@@ -379,8 +379,11 @@ export class ManufacturingOrderDialog {
       </dw-page-header>
       <dw-help topic="manufacturingOrders" />
       <div class="dw-panel">
-        <dw-filter-bar [active]="(search() ? 1 : 0) + (status() ? 1 : 0) + (site() ? 1 : 0)" (cleared)="search.set(''); status.set(''); site.set(''); list.reload()">
+        <dw-filter-bar [active]="(search() ? 1 : 0) + (article() ? 1 : 0) + (status() ? 1 : 0) + (site() ? 1 : 0) + (from() ? 1 : 0) + (to() ? 1 : 0)" (cleared)="clear()">
           <dw-search [placeholder]="t('production.of.number')" [query]="search()" (queryChange)="search.set($event); list.reload()" />
+          <dw-lookup path="production/articles" [label]="articleLabel" [placeholder]="t('production.articles.one')" clearable [value]="article() || null" (valueChange)="article.set($event ?? ''); list.reload()" />
+          <dw-date [placeholder]="t('production.of.startedFrom')" [ngModel]="from()" (ngModelChange)="from.set($event || ''); list.reload()" />
+          <dw-date [placeholder]="t('production.of.startedTo')" [ngModel]="to()" (ngModelChange)="to.set($event || ''); list.reload()" />
           <dw-select [placeholder]="t('fields.status')" [value]="status()" (valueChange)="status.set($event); list.reload()">
             <dw-option value="" [label]="t('common.all')" />
             @for (item of statuses; track item) { <dw-option [value]="item" [label]="t('production.ofStatus.' + item)" /> }
@@ -432,7 +435,12 @@ export class ManufacturingOrdersPage {
   protected readonly search = signal('');
   protected readonly status = signal('');
   protected readonly site = signal('');
-  protected readonly list = new ListStore<ManufacturingOrder>((query) => this.api.list<ManufacturingOrder>('production/manufacturing-orders', { ...query, search: this.search(), status: this.status(), site: this.site() }));
+  protected readonly article = signal('');
+  protected readonly from = signal('');
+  protected readonly to = signal('');
+  protected readonly articleLabel = articleLabel;
+  protected readonly list = new ListStore<ManufacturingOrder>((query) => this.api.list<ManufacturingOrder>('production/manufacturing-orders',
+    { ...query, search: this.search(), status: this.status(), site: this.site(), article: this.article(), from: this.from(), to: this.to() }));
   protected readonly columns: Column<ManufacturingOrder>[] = [
     { key: 'number', header: 'production.of.number', width: '170px' },
     { key: 'article', header: 'production.articles.one' },
@@ -442,6 +450,11 @@ export class ManufacturingOrdersPage {
     { key: 'dates', header: 'production.of.startedOn', hideBelow: 1100 },
     { key: 'status', header: 'fields.status' },
   ];
+
+  protected clear(): void {
+    for (const filter of [this.search, this.article, this.status, this.site, this.from, this.to]) filter.set('');
+    this.list.reload();
+  }
 
   /** How far the OF is: pieces made against planned, capped at the full bar. */
   protected made(of: ManufacturingOrder): number {

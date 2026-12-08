@@ -35,7 +35,7 @@ final class CuttingPlan
         $default = $this->cutting->defaultEfficiency();
         $article = DB::table('article_materials')->where('article_id', $of->article_id)->orderBy('id')->get(['raw_material_id', 'quantity_per_piece']);
         $materials = DB::table('raw_materials')->whereIn('id', $article->pluck('raw_material_id')->merge($spreads->pluck('raw_material_id'))->unique())
-            ->get(['id', 'ulid', 'reference', 'name', 'unit_id', 'width_cm', 'grammage_gsm'])->keyBy('id');
+            ->get(['id', 'ulid', 'reference', 'name', 'unit_id', 'width_cm', 'grammage_gsm', 'grammage_estimated'])->keyBy('id');
         $consumed = DB::table('production_order_consumptions')->where('production_order_id', $of->id)->groupBy('raw_material_id')
             ->selectRaw('raw_material_id, SUM(quantity) as quantity')->pluck('quantity', 'raw_material_id');
         $round = fn (?string $value) => $value === null ? null : CuttingWaste::round($value, 3);
@@ -53,7 +53,8 @@ final class CuttingPlan
 
             return [
                 'material' => ['ulid' => $material->ulid, 'reference' => $material->reference, 'name' => $material->name,
-                    'width_cm' => $material->width_cm === null ? null : (string) $material->width_cm, 'grammage_gsm' => $material->grammage_gsm === null ? null : (string) $material->grammage_gsm],
+                    'width_cm' => $material->width_cm === null ? null : (string) $material->width_cm, 'grammage_gsm' => $material->grammage_gsm === null ? null : (string) $material->grammage_gsm,
+                    'grammage_estimated' => (bool) $material->grammage_estimated],
                 'in_article' => $line !== null,
                 // What the article says the OF needs of it: its consumption per piece for the pieces planned.
                 'article_m' => $line === null ? null : $round(bcmul((string) $line->quantity_per_piece, (string) $of->quantity_planned, 6)),
@@ -127,6 +128,42 @@ final class CuttingPlan
             if ($waste !== null) {
                 $out[(int) $spread->getAttribute('production_order_id')] = bcadd($out[(int) $spread->getAttribute('production_order_id')] ?? '0', $waste, 6);
             }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The layers really cut of some OFs or some fabrics, added up by a key of the spread (its OF, its fabric, the month
+     * it was cut): metres laid, the fabric they weigh and the waste the cutting left, in kg when laize and grammage are known.
+     *
+     * @param  list<int>|null  $orderIds
+     * @param  list<int>|null  $materialIds
+     * @param  'order'|'material'|'month'  $by
+     * @return array<int|string, array{spreads: int, metres: string, fabric_kg: string, waste_kg: string}>
+     */
+    public function cutTotals(?array $orderIds, ?array $materialIds, string $by): array
+    {
+        if ($orderIds === [] || $materialIds === []) {
+            return [];
+        }
+        $spreads = CuttingSpread::query()->whereNotNull('layers_done')
+            ->when($orderIds !== null, fn ($query) => $query->whereIn('production_order_id', $orderIds))
+            ->when($materialIds !== null, fn ($query) => $query->whereIn('raw_material_id', $materialIds))->get();
+        $materials = DB::table('raw_materials')->whereIn('id', $spreads->pluck('raw_material_id')->unique())->get(['id', 'width_cm', 'grammage_gsm'])->keyBy('id');
+        $out = [];
+        foreach ($spreads as $spread) {
+            $key = match ($by) {
+                'order' => (int) $spread->getAttribute('production_order_id'),
+                'material' => (int) $spread->getAttribute('raw_material_id'),
+                'month' => $spread->getAttribute('cut_on')?->format('Y-m') ?? '',
+            };
+            $figures = $this->figures($spread, $materials[$spread->getAttribute('raw_material_id')], (int) $spread->getAttribute('layers_done'));
+            $out[$key] ??= ['spreads' => 0, 'metres' => '0', 'fabric_kg' => '0', 'waste_kg' => '0'];
+            $out[$key]['spreads']++;
+            $out[$key]['metres'] = bcadd($out[$key]['metres'], $figures['metres'], 3);
+            $out[$key]['fabric_kg'] = bcadd($out[$key]['fabric_kg'], $figures['fabric_kg'] ?? '0', 3);
+            $out[$key]['waste_kg'] = bcadd($out[$key]['waste_kg'], $figures['waste_kg'] ?? '0', 3);
         }
 
         return $out;

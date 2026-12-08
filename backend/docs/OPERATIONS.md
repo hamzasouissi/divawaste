@@ -125,7 +125,7 @@ One server holds the demo: `/var/www/divawaste-textile` is a clone of github.com
 On the PC: commit, push `main`, build the screens and copy them (and, once, the Pantone files):
 
 ```powershell
-cd C:\Projects\DIVA-WASTE-FRONTEND-LAB\frontend
+cd C:\Projects\divawaste-divabi\frontend
 npm run build
 scp -r dist\frontend\browser root@46.62.254.192:/var/www/divawaste-textile/web-new
 scp -r C:\Users\DELL\Downloads\pantones-master\pantones-master root@46.62.254.192:/root/pantones   # once

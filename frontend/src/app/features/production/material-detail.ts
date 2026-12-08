@@ -190,11 +190,12 @@ export class ReceivedLotDialog {
                       <div><dt>{{ t('production.material.category') }}</dt><dd>{{ m.category ?? '—' }}</dd></div>
                       <div><dt>{{ t('production.materials.kind') }}</dt><dd>@if (m.kind) { <span class="kind"><dw-icon>{{ kindIcon[m.kind] }}</dw-icon>{{ t('production.materials.kinds.' + m.kind) }}</span> } @else { — }</dd></div>
                       <div><dt>{{ t('production.materials.unit') }}</dt><dd>{{ m.unit | dwCode: 'unit' }}@if (m.unit_weight_kg) { <div class="dw-faint">{{ t('production.materials.unitWeightIs', { kg: (+m.unit_weight_kg | dwNumber: 6) }) }}</div> }</dd></div>
-                      <div><dt>{{ t('production.material.defaultSupplier') }}</dt><dd>{{ m.supplier?.name ?? '—' }}<div class="dw-faint">{{ t('production.material.defaultSupplierHint') }}</div></dd></div>
+                      <div><dt>{{ t('production.material.defaultSupplier') }}</dt><dd>@if (m.supplier) { <a [routerLink]="['/production/suppliers', m.supplier.ulid]">{{ m.supplier.name }}</a> } @else { — }<div class="dw-faint">{{ t('production.material.defaultSupplierHint') }}</div></dd></div>
                       <div><dt>{{ t('lots.composition') }}</dt><dd>@for (line of m.composition; track line.material) { <span class="chip">{{ line.material | dwCode: 'material' }} {{ +line.pct }} %</span> } @empty { — }</dd></div>
                       <div><dt>{{ t('lots.color') }}</dt><dd>@if (m.color_family) { <dw-color [code]="m.color_family" /> }@if (m.color_family && m.color_label) { · }{{ m.color_label ?? (m.color_family ? '' : '—') }}</dd></div>
                       @if (m.unit === 'm') {
-                        <div><dt>{{ t('lots.grammage') }}</dt><dd>{{ m.grammage_gsm ? (+m.grammage_gsm) + ' g/m²' : '—' }}</dd></div>
+                        <div><dt>{{ t('lots.grammage') }}</dt><dd>@if (m.grammage_estimated && m.grammage_gsm) { ≈ }{{ m.grammage_gsm ? (+m.grammage_gsm) + ' g/m²' : '—' }}
+                          @if (m.grammage_estimated && m.grammage_gsm) { <div class="dw-faint">{{ t('production.cutting.grammageEstimated') }}</div> }</dd></div>
                         <div><dt>{{ t('production.materials.width') }}</dt><dd>{{ m.width_cm ? (+m.width_cm) + ' cm' : '—' }}</dd></div>
                       }
                       <div><dt>{{ t('production.materials.wasteProduced') }}</dt><dd>
@@ -224,7 +225,7 @@ export class ReceivedLotDialog {
                           @for (lot of m.batches.slice(lotPage() * 25, lotPage() * 25 + 25); track lot.ulid) {
                             <tr>
                               <td><strong class="dw-mono">{{ lot.batch_number }}</strong>@if (lot.supplier_batch_reference) { <div class="dw-faint dw-mono">{{ lot.supplier_batch_reference }}</div> }</td>
-                              <td>{{ lot.supplier?.name ?? '—' }}</td>
+                              <td>@if (lot.supplier) { <a [routerLink]="['/production/suppliers', lot.supplier.ulid]">{{ lot.supplier.name }}</a> } @else { — }</td>
                               <td>{{ lot.received_on | dwDate }}</td>
                               <td class="num">{{ lot.quantity === null ? '—' : (lot.quantity | dwNumber: 1) + ' ' + m.unit }}</td>
                               <td class="num" [class.over]="lot.over_consumed" [title]="lot.over_consumed ? t('production.received.overConsumed') : ''">{{ lot.consumed | dwNumber: 1 }} {{ m.unit }}@if (lot.over_consumed) { <dw-icon class="warn">warning</dw-icon> }</td>

@@ -24,6 +24,7 @@ use App\Modules\Production\Support\ErpFeeds;
 use App\Modules\Production\Support\FinanceReport;
 use App\Modules\Production\Support\ImportEngine;
 use App\Modules\Production\Support\LotOrigin;
+use App\Modules\Production\Support\PartnerInsights;
 use App\Modules\Production\Support\ProductionData;
 use App\Modules\Production\Support\ProductionFinance;
 use App\Modules\Production\Support\ProductionStats;
@@ -103,6 +104,14 @@ Route::middleware(['auth:sanctum', 'tenant'])->prefix('production')->group(funct
 
             return response()->json(['data' => $row($model::query()->create($request->validate($rules())))], 201);
         })->name("production.{$path}.store");
+
+        // Its page: what it weighs in the production (amounts only for who may see them).
+        Route::get("{$path}/{party}", function (Request $request, string $party, PartnerInsights $insights) use ($view, $model, $path) {
+            $view($request);
+            $party = $model::query()->where('ulid', strtoupper($party))->firstOrFail();
+
+            return response()->json(['data' => $path === 'clients' ? $insights->client($party) : $insights->supplier($party)]);
+        })->name("production.{$path}.show");
 
         Route::put("{$path}/{party}", function (Request $request, string $party) use ($manage, $model, $row, $rules) {
             $manage($request);
@@ -261,7 +270,10 @@ Route::middleware(['auth:sanctum', 'tenant'])->prefix('production')->group(funct
         // Not sent: the waste types are left as they are (an older screen does not know them).
         $waste = $materialWaste($input);
         DB::transaction(function () use ($material, $input, $codes, $materialAttributes, $waste, $cutting) {
-            $material->update($materialAttributes($input, $codes));
+            $attributes = $materialAttributes($input, $codes);
+            // An estimated grammage stays one while it is kept as it is; the one a person gives is the fabric's.
+            $kept = $attributes['grammage_gsm'] !== null && $material->grammage_gsm !== null && bccomp((string) $attributes['grammage_gsm'], (string) $material->grammage_gsm, 2) === 0;
+            $material->update($attributes + ['grammage_estimated' => $kept && $material->grammage_estimated]);
             if ($waste !== null) {
                 $cutting->save((int) $material->getAttribute('company_id'), (int) $material->id, $waste);
             }
@@ -663,8 +675,12 @@ Route::middleware(['auth:sanctum', 'tenant'])->prefix('production')->group(funct
             ->when($request->string('status')->toString(), fn (Builder $query, string $value) => $query->where('status', $value))
             ->when($request->string('search')->toString(), fn (Builder $query, string $value) => $query->where('order_number', 'like', $like($value)))
             ->when($request->string('customer_order')->toString(), fn (Builder $query, string $value) => $query->whereIn('customer_order_id', CustomerOrder::query()->select('id')->where('ulid', strtoupper($value))))
+            ->when($request->string('article')->toString(), fn (Builder $query, string $value) => $query->whereIn('article_id', Article::query()->select('id')->where('ulid', strtoupper($value))))
             ->when($request->string('site')->toString(), fn (Builder $query, string $value) => $query->whereIn('id', DB::table('production_order_steps as s')
                 ->join('sites', 'sites.id', '=', 's.site_id')->where('sites.ulid', strtoupper($value))->select('s.production_order_id')))
+            // A period: the OFs started in it (one never started, by the day it ended).
+            ->when($request->date('from'), fn (Builder $query, $day) => $query->whereRaw('COALESCE(started_on, finished_on) >= ?', [$day->toDateString()]))
+            ->when($request->date('to'), fn (Builder $query, $day) => $query->whereRaw('COALESCE(started_on, finished_on) <= ?', [$day->toDateString()]))
             ->orderByDesc('started_on')->orderByDesc('id')->paginate($page($request)), fn (ProductionOrder $of) => $data->manufacturingOrder($of));
     })->name('production.manufacturing-orders.index');
 

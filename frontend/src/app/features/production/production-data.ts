@@ -75,6 +75,8 @@ export interface RawMaterial {
   color_family: string | null;
   color_label: string | null;
   grammage_gsm: string | null;
+  /** A grammage estimated from the kind of fabric (an ERP gave none), until a person gives the real one. */
+  grammage_estimated?: boolean;
   /** Usable width of a fabric: with its weight per m², metres consumed become kilograms. */
   width_cm: string | null;
   composition: { material: string; pct: string }[];
@@ -355,7 +357,7 @@ export interface CuttingSpread {
 
 /** A fabric of the OF — those of its article, listed before any spread, and any other a spread is laid of. */
 export interface CuttingFabric {
-  material: { ulid: string; reference: string; name: string; width_cm: string | null; grammage_gsm: string | null };
+  material: { ulid: string; reference: string; name: string; width_cm: string | null; grammage_gsm: string | null; grammage_estimated?: boolean };
   in_article: boolean;
   /** What the article says the OF needs of it, in metres. */
   article_m: string | null;

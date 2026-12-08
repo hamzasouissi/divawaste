@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject, input, signal } from '@angular/core';
+import { Router } from '@angular/router';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { TranslocoDirective } from '@jsverse/transloco';
 import { firstValueFrom } from 'rxjs';
@@ -113,8 +114,8 @@ export class PartyDialog {
         @if (canManage) { <button pButton type="button" (click)="edit(null)"><dw-icon>add</dw-icon>{{ t('production.' + kind() + '.new') }}</button> }
       </dw-filter-bar>
       <dw-data-table [columns]="columns" [rows]="list.rows()" [loading]="list.loading()" [error]="list.error()" [total]="list.total()" [pageIndex]="list.page() - 1" [pageSize]="list.perPage()"
-        [clickable]="canManage" [emptyTitle]="t('production.' + kind() + '.empty')" [emptyHint]="t('production.emptyHint')" emptyIcon="groups"
-        (page)="list.setPage($event.pageIndex + 1, $event.pageSize)" (rowClick)="edit($event)" (retry)="list.reload()">
+        [clickable]="true" [emptyTitle]="t('production.' + kind() + '.empty')" [emptyHint]="t('production.emptyHint')" emptyIcon="groups"
+        (page)="list.setPage($event.pageIndex + 1, $event.pageSize)" (rowClick)="open($event)" (retry)="list.reload()">
         <ng-template dwCell="code" let-party><span class="dw-mono">{{ party.code }}</span></ng-template>
         <ng-template dwCell="country" let-party>{{ party.country_code | dwCountry }}</ng-template>
         <ng-template dwCell="contact" let-party>{{ party.contact_name ?? '—' }}<div class="dw-faint">{{ party.phone }} {{ party.email }}</div></ng-template>
@@ -126,6 +127,7 @@ export class PartyDialog {
 export class PartyListComponent {
   private readonly api = inject(Api);
   private readonly dialog = inject(Dialogs);
+  private readonly router = inject(Router);
 
   readonly kind = input.required<Kind>();
   private readonly productionSession = inject(Session);
@@ -142,6 +144,11 @@ export class PartyListComponent {
     { key: 'contact', header: 'providers.contact', hideBelow: 700 },
     { key: 'status', header: 'fields.status' },
   ];
+
+  /** Its page: what it weighs in the production. */
+  protected open(party: Party): void {
+    void this.router.navigate(['/production', this.kind(), party.ulid]);
+  }
 
   protected edit(party: Party | null): void {
     this.dialog.open<PartyDialog, PartyDialogData, Party>(PartyDialog, { data: { kind: this.kind(), party } }).afterClosed().subscribe((saved) => saved && this.list.reload());

@@ -39,11 +39,11 @@ class RawMaterial extends Model
         return ['type' => $type, 'method' => $method, 'pct' => $method === 'cutting' ? '100.00' : null, 'rate' => null, 'per_unit' => null];
     }
 
-    protected $fillable = ['ulid', 'reference', 'name', 'category', 'kind', 'production_supplier_id', 'unit_id', 'color_family_id', 'color_label', 'grammage_gsm', 'width_cm', 'unit_weight_kg', 'composition', 'notes', 'is_active'];
+    protected $fillable = ['ulid', 'reference', 'name', 'category', 'kind', 'production_supplier_id', 'unit_id', 'color_family_id', 'color_label', 'grammage_gsm', 'grammage_estimated', 'width_cm', 'unit_weight_kg', 'composition', 'notes', 'is_active'];
 
     protected function casts(): array
     {
-        return ['is_active' => 'boolean', 'composition' => 'array', 'grammage_gsm' => 'decimal:2', 'width_cm' => 'decimal:2'];
+        return ['is_active' => 'boolean', 'composition' => 'array', 'grammage_gsm' => 'decimal:2', 'grammage_estimated' => 'boolean', 'width_cm' => 'decimal:2'];
     }
 
     protected static function booted(): void
