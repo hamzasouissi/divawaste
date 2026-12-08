@@ -25,6 +25,8 @@ final class TableClassification
         'production_clients', 'production_suppliers', 'raw_materials', 'raw_material_batches', 'articles', 'article_materials',
         'customer_orders', 'customer_order_lines', 'production_orders', 'production_order_steps', 'production_order_consumptions',
         'size_grids', 'cutting_spreads', 'sizes', 'raw_material_waste_types',
+        // A view (one row per OF and fabric), read by custom views.
+        'fabric_consumption_lines',
         'produced_lots', 'production_order_expenses', 'customer_order_invoices',
         // Upcycling: what an upcycled article takes of each waste type, and the waste lots an upcycling order used.
         'article_waste_inputs', 'production_order_waste_lots',

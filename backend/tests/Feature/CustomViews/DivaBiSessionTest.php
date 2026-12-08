@@ -10,6 +10,7 @@ use App\Modules\Tenancy\TableClassification;
 use Database\Seeders\AuthorizationSeeder;
 use Database\Seeders\ReferenceDataSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Tests\Concerns\InteractsWithTenants;
@@ -117,6 +118,22 @@ class DivaBiSessionTest extends TestCase
         $this->withToken($this->tokenFor($viewer, $company))->getJson('/api/v1/custom-views/session')->assertStatus(503);
     }
 
+    public function test_a_token_for_ready_made_views_is_printed_for_an_account_that_builds_them(): void
+    {
+        $company = $this->makeCompany();
+        $admin = $this->makeMember($company, ['client_admin' => null]);
+        $viewer = $this->makeMember($company, ['management_viewer' => null]);
+
+        $this->assertSame(0, Artisan::call('divabi:token', ['email' => $admin->email]));
+        $claims = $this->claims(trim(Artisan::output()));
+        $this->assertSame([$company->ulid, (string) $admin->ulid], [$claims['tenant'], $claims['sub']]);
+        $this->assertArrayHasKey('custom_views.manage', $claims['perms']);
+        // Nobody by that email, or an account that may not build views: no token.
+        $this->assertSame(1, Artisan::call('divabi:token', ['email' => 'nobody@example.com']));
+        $this->assertSame(1, Artisan::call('divabi:token', ['email' => $viewer->email]));
+        $this->assertDoesNotMatchRegularExpression('/^[\w-]+\.[\w-]+\.[\w-]+$/', trim(Artisan::output()));
+    }
+
     public function test_the_package_opens_only_listed_tables_under_the_company_rules(): void
     {
         $translations = fn (string $locale) => json_decode((string) file_get_contents(base_path("../frontend/public/i18n/{$locale}.json")), true);
@@ -144,7 +161,7 @@ class DivaBiSessionTest extends TestCase
         // Every table the configuration opens exists and is classified.
         foreach (array_keys(config('divabi.entities')) as $table) {
             $this->assertContains($table, TableClassification::all(), $table);
-            $this->assertTrue(Schema::hasTable($table), $table);
+            $this->assertTrue(Schema::hasTable($table) || Schema::hasView($table), $table);
         }
     }
 }

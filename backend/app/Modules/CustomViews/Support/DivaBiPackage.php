@@ -99,6 +99,8 @@ final class DivaBiPackage
                 'value_labels' => self::valueLabels($config['value_labels'][$table] ?? [], $cols, $dictionaries),
                 'display_column' => $definition['display'] ?? null,
                 'route' => $definition['route'] ?? null,
+                // A database view has no key: the column(s) that tell its rows apart.
+                'primary_key' => $definition['primary_key'] ?? null,
             ], fn ($value) => $value !== null && $value !== []) + ['access' => 'allow'];
         }
         ksort($entities);

@@ -7,6 +7,7 @@ use App\Modules\Common\Docs\ApiRoutes;
 use App\Modules\Common\Docs\DemoData;
 use App\Modules\Contracts\Actions\ManageContracts;
 use App\Modules\CustomViews\Support\DivaBiPackage;
+use App\Modules\CustomViews\Support\DivaBiToken;
 use App\Modules\Identity\Models\User;
 use App\Modules\Marketplace\Actions\ManageListings;
 use App\Modules\Notifications\Actions\NotifyUsers;
@@ -435,3 +436,35 @@ Artisan::command('divabi:package {path? : file to write; standard output when om
     $readable = count(array_filter($package['entities'], fn (array $entity) => $entity['access'] === 'allow'));
     $this->info("DivaBI package written to {$path}: {$readable} readable tables, ".count($package['slots']).' slots.');
 })->purpose('Custom views: generate the DivaBI application package of DivaWaste');
+
+// Custom views: a token of DivaBI for one account, as its screens get one, to create ready-made views on its company's
+// behalf (DivaBI's tools/recipe_*.py). Printed alone on the standard output; valid for divabi.token_minutes.
+Artisan::command('divabi:token {email : the account} {--company= : ULID of the company, when the account belongs to several}', function (DivaBiToken $tokens, TenantContext $tenant) {
+    $user = User::query()->where('email', $this->argument('email'))->first();
+    if ($user === null) {
+        $this->error('No account with this email.');
+
+        return 1;
+    }
+    $companies = Company::query()->whereIn('id', DB::table('company_users')->where('user_id', $user->id)->where('status', 'active')->select('company_id'))
+        ->when($this->option('company'), fn ($query, $ulid) => $query->where('ulid', strtoupper((string) $ulid)))->get();
+    if ($companies->count() !== 1) {
+        $this->error($companies->isEmpty() ? 'The account belongs to no active company.' : 'The account belongs to several companies: name one with --company=<ULID>.');
+
+        return 1;
+    }
+    if (! DivaBiToken::configured()) {
+        $this->error('Custom views are off: DIVABI_KEY is empty or shorter than 32 characters.');
+
+        return 1;
+    }
+    $issued = $tenant->runAs($companies->first(), fn () => $tokens->issue($user));
+    if (! array_key_exists('custom_views.manage', $issued['claims']['perms'])) {
+        $this->error('This account may not build custom views (custom_views.manage).');
+
+        return 1;
+    }
+    $this->line($issued['token']);
+
+    return 0;
+})->purpose('Custom views: print a DivaBI token of an account, to create ready-made views for its company');
