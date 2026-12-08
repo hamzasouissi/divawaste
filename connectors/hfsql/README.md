@@ -34,8 +34,10 @@ in DivaWaste is updated, never duplicated, and an offcut already sent (its ERP m
    - **ERP (HFSQL)**: server, port, database, user, password; *Tester la connexion ERP* says how many OFs it sees.
    - **DivaWaste**: address and API key; *Tester et charger les sites* says whose key it is (person and company) and
      fills the lists of sites and waste types.
-   - **Chutes**: the site, zone (empty: the storage area of the site) and waste type of the offcuts, and the ERP
-     store(s) they are put in.
+   - **Chutes**: the site, zone (empty: the storage area of the site) and waste type of the offcuts, and, chosen from
+     the ERP's own lists once *Tester la connexion ERP* has worked, the **ERP store** the workshop puts its offcuts in
+     (`Magasin`) and the **movement** that puts them there (`TypeMvt`; choosing the store proposes the movements that
+     enter it). Under them, how many offcuts that choice finds since the start date: as many waste lots.
    - **Envoi**: from when, prices or not, every material or only those used, every how many minutes.
 3. **Enregistrer** writes `config.json`. The HFSQL password and the API key are kept there encrypted (Windows DPAPI):
    only the Windows user who saved them, on this machine, can read them back.
@@ -62,7 +64,7 @@ Without the window: `DivaWasteConnector.ps1` takes the same `config.json` (comma
 | `send_prices` | Prices of the received lots (the API key needs the right to see costs) |
 | `currencies` | ERP currency id (`Devise`) → ISO code |
 | `default_currency` | Currency of a price whose ERP currency is not known |
-| `waste.stores` / `waste.movement_types` | The store(s) of waste and the movement type(s) that put offcuts there (18 / 23) |
+| `waste.stores` / `waste.movement_types` | The store(s) of waste and the movement type(s) that put offcuts there (18 / 23 in DIVA ERP), chosen in the window; none chosen: no offcut is sent |
 | `waste.site` / `waste.zone` / `waste.waste_type` | Where the offcuts go in DivaWaste (code or name); no zone: the storage area of the site |
 | `chunk_rows` | Lines per call (500 is safe for the server's time limit) |
 

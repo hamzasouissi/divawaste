@@ -21,6 +21,10 @@ if (-not (Test-Path $ConfigPath)) { Copy-Item (Join-Path $Folder 'config.example
 $script:Config = Get-Content -Raw -Encoding UTF8 $ConfigPath | ConvertFrom-Json
 $script:Run = $null
 $script:SiteIds = @{}
+# The store each ERP movement type puts stock into (TypeMvt.IdMgDestination), to propose the type of a store.
+$script:MoveDestination = @{}
+$script:Loading = $false
+$script:Counted = ''
 
 function Protect([string]$Plain) { return (ConvertTo-SecureString $Plain -AsPlainText -Force | ConvertFrom-SecureString) }
 function Unprotect([string]$Protected) {
@@ -40,7 +44,7 @@ function Get-Value($Object, [string]$Name, $Default) {
 
 $form = New-Object Windows.Forms.Form
 $form.Text = 'DivaWaste — connecteur ERP'
-$form.Size = New-Object Drawing.Size(980, 820)
+$form.Size = New-Object Drawing.Size(980, 900)
 $form.MinimumSize = New-Object Drawing.Size(900, 700)
 $form.StartPosition = 'CenterScreen'
 $form.Font = New-Object Drawing.Font('Segoe UI', 9)
@@ -50,7 +54,7 @@ $layout.Dock = 'Fill'; $layout.Padding = '10,10,10,10'; $layout.ColumnCount = 2;
 [void]$layout.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('Percent', 50)))
 [void]$layout.ColumnStyles.Add((New-Object Windows.Forms.ColumnStyle('Percent', 50)))
 [void]$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('Absolute', 250)))
-[void]$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('Absolute', 170)))
+[void]$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('Absolute', 240)))
 [void]$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('Absolute', 46)))
 [void]$layout.RowStyles.Add((New-Object Windows.Forms.RowStyle('Percent', 100)))
 $form.Controls.Add($layout)
@@ -68,7 +72,7 @@ function New-Group([string]$Title, [int]$Column, [int]$Row) {
 }
 function Add-Row($Grid, [string]$Label, $Control) {
     $text = New-Object Windows.Forms.Label
-    $text.Text = $Label; $text.AutoSize = $true; $text.Anchor = 'Left'; $text.Margin = '0,6,4,0'
+    $text.Text = $Label; $text.AutoSize = $true; $text.Anchor = 'Top, Left'; $text.Margin = '0,6,4,0'
     $Control.Dock = 'Fill'; $Control.Margin = '0,2,0,2'
     $row = $Grid.RowCount
     $Grid.RowCount = $row + 1
@@ -131,8 +135,20 @@ $wasteZone = Add-Row $waste 'Zone' (New-Object Windows.Forms.ComboBox)
 $wasteZone.Text = [string](Get-Value $w 'zone' '')
 $wasteType = Add-Row $waste 'Type de déchet' (New-Object Windows.Forms.ComboBox)
 $wasteType.Text = [string](Get-Value $w 'waste_type' '')
-$wasteStores = Add-Row $waste 'Magasin(s) ERP' (New-Text ((@(Get-Value $w 'stores' @(18))) -join ', '))
+# Where the workshop puts its offcuts in the ERP, and the movement that puts them there: chosen from the ERP's own lists
+# once it is connected (several: separated by commas).
+$wasteStores = Add-Row $waste 'Magasin ERP' (New-Object Windows.Forms.ComboBox)
+$wasteStores.Text = (@(Get-Value $w 'stores' @(18))) -join ', '
+$wasteMoves = Add-Row $waste 'Mouvement ERP' (New-Object Windows.Forms.ComboBox)
+$wasteMoves.Text = (@(Get-Value $w 'movement_types' @(23))) -join ', '
+$wasteFound = New-Object Windows.Forms.Label
+$wasteFound.AutoSize = $true; $wasteFound.ForeColor = 'DimGray'; $wasteFound.MaximumSize = New-Object Drawing.Size(420, 0)
+$wasteFound.Text = 'Testez la connexion ERP pour choisir le magasin et le mouvement dans les listes de l''ERP.'
+[void](Add-Row $waste '' $wasteFound)
 $wasteSite.Add_SelectedIndexChanged({ Load-Zones })
+$wasteStores.Add_SelectedIndexChanged({ if (-not $script:Loading) { Suggest-Moves; Count-Offcuts } })
+$wasteMoves.Add_SelectedIndexChanged({ if (-not $script:Loading) { Count-Offcuts } })
+$wasteStores.Add_Leave({ Count-Offcuts }); $wasteMoves.Add_Leave({ Count-Offcuts })
 
 # What is sent
 $what = New-Group 'Envoi' 1 1
@@ -145,6 +161,7 @@ $allMaterials = Add-Row $what 'Matières' (New-Object Windows.Forms.CheckBox)
 $allMaterials.Text = 'Toutes les matières des familles (sinon : celles utilisées)'; $allMaterials.Checked = ((Get-Value $script:Config 'materials_scope' 'used') -eq 'all')
 $every = Add-Row $what 'Toutes les (min)' (New-Object Windows.Forms.NumericUpDown)
 $every.Minimum = 5; $every.Maximum = 1440; $every.Value = [int](Get-Value $script:Config 'every_minutes' 30)
+$since.Add_CloseUp({ Count-Offcuts })
 
 # Buttons
 $bar = New-Object Windows.Forms.FlowLayoutPanel
@@ -204,6 +221,27 @@ function Code([string]$Choice) {
     return $Choice.Trim()
 }
 
+function Choice($Combo) {
+    # The line chosen in the list, else what is typed.
+    if ($Combo.SelectedIndex -ge 0) { return [string]$Combo.SelectedItem }
+    return [string]$Combo.Text
+}
+
+function Ids([string]$Text) {
+    # "18 - MAGASIN VALORISATION DES DECHETS" or "18, 19" -> 18, 19; a name is never read as a number.
+    return @($Text -split '[,;]' | ForEach-Object { if ($_ -match '^\s*(\d+)') { [int]$Matches[1] } } | Select-Object -Unique)
+}
+
+function Show-Ids($Combo, $Ids) {
+    # Each id with its name when the ERP's list is loaded.
+    $labels = foreach ($id in @($Ids)) {
+        $item = @($Combo.Items | Where-Object { ([string]$_) -like "$id - *" })[0]
+        if ($item) { [string]$item } else { [string]$id }
+    }
+    $Combo.SelectedIndex = -1
+    $Combo.Text = @($labels) -join ', '
+}
+
 function Save-Config {
     $port = 0
     if (-not [int]::TryParse($erpPort.Text, [ref]$port)) { Write-Line 'Le port HFSQL doit être un nombre.' 'error'; return $false }
@@ -217,7 +255,8 @@ function Save-Config {
     $zone = Code $wasteZone.Text; if ($zone -eq '' -or $zone -like '(*') { $zone = $null }
     Set-Value $c.waste 'zone' $zone
     Set-Value $c.waste 'waste_type' (Code $wasteType.Text)
-    Set-Value $c.waste 'stores' @($wasteStores.Text.Split(',; ', [StringSplitOptions]::RemoveEmptyEntries) | ForEach-Object { [int]$_ })
+    Set-Value $c.waste 'stores' @(Ids (Choice $wasteStores))
+    Set-Value $c.waste 'movement_types' @(Ids (Choice $wasteMoves))
     Set-Value $c 'since' $since.Value.ToString('yyyy-MM-dd')
     Set-Value $c 'send_prices' $prices.Checked
     Set-Value $c 'materials_scope' $(if ($allMaterials.Checked) { 'all' } else { 'used' })
@@ -226,27 +265,104 @@ function Save-Config {
     if ($c.hfsql.server -eq '' -or $c.hfsql.database -eq '') { $missing += 'serveur et base HFSQL' }
     if (-not (Get-Value $c.divawaste 'api_key_protected' '')) { $missing += 'clé API' }
     if ($c.waste.site -eq '' -or $c.waste.waste_type -eq '') { $missing += 'site et type de déchet' }
+    if (@($c.waste.stores).Count -eq 0 -or @($c.waste.movement_types).Count -eq 0) { $missing += 'magasin et mouvement ERP des coupons' }
     [IO.File]::WriteAllText($ConfigPath, ($c | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
     if ($missing.Count -gt 0) { Write-Line ('À compléter : ' + ($missing -join ', ') + '.') 'warn' }
     return $true
 }
 
-function Test-Erp {
+function Open-Erp {
+    # A connection with what the window holds (read only: the connector only ever asks SELECT).
     $password = $erpPassword.Text
     if ($password -eq '' -and (Get-Value $script:Config.hfsql 'password_protected' '')) { $password = Unprotect $script:Config.hfsql.password_protected }
     $cs = "DRIVER={HFSQL};Server Name=$($erpServer.Text.Trim());Server Port=$($erpPort.Text.Trim());Database=$($erpDatabase.Text.Trim());UID=$($erpUser.Text.Trim());PWD=$password;"
     $connection = New-Object Data.Odbc.OdbcConnection $cs
+    $connection.Open()
+    return $connection
+}
+
+function Read-Erp($Connection, [string]$Sql) {
+    if ($Sql -notmatch '^\s*SELECT\b') { throw 'Le connecteur ne fait que lire l''ERP.' }
+    $command = $Connection.CreateCommand(); $command.CommandText = $Sql; $command.CommandTimeout = 120
+    $table = New-Object Data.DataTable
+    [void](New-Object Data.Odbc.OdbcDataAdapter $command).Fill($table)
+    return ,$table
+}
+
+function Test-Erp {
+    $connection = $null
     try {
         $form.Cursor = 'WaitCursor'
-        $connection.Open()
+        $connection = Open-Erp
         $command = $connection.CreateCommand(); $command.CommandText = 'SELECT COUNT(*) FROM OFabrication'
         $count = $command.ExecuteScalar()
         $erpStatus.ForeColor = 'DarkGreen'; $erpStatus.Text = "Connecté : $count OF dans la base."
         Write-Line "ERP : connexion réussie à $($erpServer.Text)/$($erpDatabase.Text) ($count OF)." 'ok'
+        Load-ErpLists $connection
     } catch {
         $erpStatus.ForeColor = 'Firebrick'; $erpStatus.Text = 'Échec : voir ci-dessous.'
         Write-Line ('ERP : ' + ($_.Exception.Message -replace "`r?`n", ' ')) 'error'
-    } finally { $connection.Close(); $form.Cursor = 'Default' }
+    } finally { if ($connection) { $connection.Close() }; $form.Cursor = 'Default' }
+}
+
+function Load-ErpLists($Connection) {
+    # The ERP's stores and movement types, to choose where the offcuts arrive; what was chosen stays chosen.
+    try {
+        $script:Loading = $true
+        $keepStores = Ids (Choice $wasteStores); $keepMoves = Ids (Choice $wasteMoves)
+        $wasteStores.Items.Clear()
+        foreach ($r in (Read-Erp $Connection 'SELECT IDMagasin, Magasin FROM Magasin ORDER BY IDMagasin').Rows) { [void]$wasteStores.Items.Add("$($r.IDMagasin) - $(([string]$r.Magasin).Trim())") }
+        $wasteMoves.Items.Clear(); $script:MoveDestination = @{}
+        foreach ($r in (Read-Erp $Connection 'SELECT IDTypeMvt, Libelle, IdMgDestination FROM TypeMvt ORDER BY IDTypeMvt').Rows) {
+            [void]$wasteMoves.Items.Add("$($r.IDTypeMvt) - $(([string]$r.Libelle).Trim())")
+            $script:MoveDestination[[int]$r.IDTypeMvt] = $(if ($r.IdMgDestination -is [DBNull]) { 0 } else { [int]$r.IdMgDestination })
+        }
+        Show-Ids $wasteStores $keepStores; Show-Ids $wasteMoves $keepMoves
+        Write-Line "ERP : $($wasteStores.Items.Count) magasins et $($wasteMoves.Items.Count) types de mouvement chargés ; choisissez où arrivent les coupons, puis Enregistrer."
+    } catch {
+        Write-Line ('ERP : magasins et mouvements non lus (' + ($_.Exception.Message -replace "`r?`n", ' ') + ') ; tapez leurs numéros.') 'warn'
+    } finally { $script:Loading = $false }
+    $script:Counted = ''
+    Count-Offcuts $Connection
+}
+
+function Suggest-Moves {
+    # A store chosen, and no movement chosen that puts stock into it: the ERP's movements into that store are proposed.
+    $stores = @(Ids (Choice $wasteStores))
+    if ($stores.Count -eq 0 -or $script:MoveDestination.Count -eq 0) { return }
+    $current = @(Ids (Choice $wasteMoves))
+    if (@($current | Where-Object { $stores -contains $script:MoveDestination[$_] }).Count -gt 0) { return }
+    $into = @($script:MoveDestination.Keys | Where-Object { $stores -contains $script:MoveDestination[$_] } | Sort-Object)
+    if ($into.Count -eq 0) { return }
+    $script:Loading = $true
+    try { Show-Ids $wasteMoves $into } finally { $script:Loading = $false }
+    Write-Line "Mouvement(s) de l'ERP qui entrent dans ce magasin proposé(s) : $($wasteMoves.Text)."
+}
+
+function Count-Offcuts($Connection = $null) {
+    # How many offcuts the choice finds since the date: as many waste lots in DivaWaste.
+    if ($script:Loading) { return }
+    $stores = @(Ids (Choice $wasteStores)); $moves = @(Ids (Choice $wasteMoves))
+    if ($stores.Count -eq 0 -or $moves.Count -eq 0) {
+        $wasteFound.ForeColor = 'Firebrick'; $wasteFound.Text = 'Choisissez le magasin des déchets et le mouvement qui y met les coupons.'; $script:Counted = ''
+        return
+    }
+    $key = ($stores -join ',') + '|' + ($moves -join ',') + '|' + $since.Value.ToString('yyyyMMdd')
+    if ($key -eq $script:Counted) { return }
+    $own = $null -eq $Connection
+    try {
+        $form.Cursor = 'WaitCursor'
+        if ($own) { $Connection = Open-Erp }
+        $command = $Connection.CreateCommand(); $command.CommandTimeout = 120
+        $command.CommandText = "SELECT COUNT(*) FROM MvtStock WHERE TYPE IN ($($moves -join ', ')) AND IDMagasin IN ($($stores -join ', ')) AND DATE >= '$($since.Value.ToString('yyyyMMdd'))'"
+        $n = [int]$command.ExecuteScalar()
+        $script:Counted = $key
+        $wasteFound.ForeColor = $(if ($n -gt 0) { 'DarkGreen' } else { 'DarkOrange' })
+        $wasteFound.Text = $(if ($n -gt 0) { "$n coupon(s) dans l'ERP depuis le $($since.Value.ToString('dd/MM/yyyy')) : autant de lots de déchets." }
+            else { "Aucun mouvement de ce type dans ce magasin depuis le $($since.Value.ToString('dd/MM/yyyy')) : vérifiez le choix." })
+    } catch {
+        $wasteFound.ForeColor = 'DimGray'; $wasteFound.Text = 'Comptage impossible sans connexion à l''ERP (testez-la).'
+    } finally { if ($own -and $Connection) { $Connection.Close() }; $form.Cursor = 'Default' }
 }
 
 function Invoke-DivaWaste([string]$Path) {

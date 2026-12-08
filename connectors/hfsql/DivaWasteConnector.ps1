@@ -347,7 +347,10 @@ function Read-Erp {
     $w = $Settings.waste
     $stores = (@($w.stores) | ForEach-Object { [int]$_ }) -join ', '
     $types = (@($w.movement_types) | ForEach-Object { [int]$_ }) -join ', '
-    foreach ($m in (Invoke-Query "SELECT m.IDMvtStock, m.IDMP, m.Qtte, m.DATE, c.NumConteneur, c.IDOFabrication, l.NumLot FROM MvtStock m LEFT JOIN MP_Conteneur c ON c.IDMP_Conteneur = m.IDMP_Conteneur LEFT JOIN MP_Lot l ON l.IDMP_Lot = c.IDMP_Lot WHERE m.TYPE IN ($types) AND m.IDMagasin IN ($stores) AND m.DATE >= $SinceSql ORDER BY m.IDMvtStock").Rows) {
+    $offcuts = @()
+    if ($stores -eq '' -or $types -eq '') { Write-Log 'No waste store or movement type chosen (waste.stores, waste.movement_types): no offcut is sent.' 'WARN' }
+    else { $offcuts = (Invoke-Query "SELECT m.IDMvtStock, m.IDMP, m.Qtte, m.DATE, c.NumConteneur, c.IDOFabrication, l.NumLot FROM MvtStock m LEFT JOIN MP_Conteneur c ON c.IDMP_Conteneur = m.IDMP_Conteneur LEFT JOIN MP_Lot l ON l.IDMP_Lot = c.IDMP_Lot WHERE m.TYPE IN ($types) AND m.IDMagasin IN ($stores) AND m.DATE >= $SinceSql ORDER BY m.IDMvtStock").Rows }
+    foreach ($m in $offcuts) {
         if ([double]$m.Qtte -le 0) { continue }
         $material = & $materialRef $m.IDMP
         $unit = ''; if ($null -ne $material) { $unit = Unit (Text $mp[[string]$m.IDMP].Unite) ([int]$mp[[string]$m.IDMP].IDMPFamille) }
