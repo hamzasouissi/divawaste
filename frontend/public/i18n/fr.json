@@ -3690,7 +3690,14 @@
       "client": "Client",
       "referenceHint": "Aucun lot reçu n'a de prix : estimé au prix de référence de la matière (son dernier achat).",
       "delivered": "livré à la coupe : {{quantity}}",
-      "deliveredHint": "Rouleaux envoyés par le magasin à la salle de coupe pour cet OF (ERP). Livré moins coupé, chutes et défauts : le métrage manquant."
+      "deliveredHint": "Rouleaux envoyés par le magasin à la salle de coupe pour cet OF (ERP). Livré moins coupé, chutes et défauts : le métrage manquant.",
+      "unspecified": "Non précisé",
+      "partlyUnspecified": "en partie non précisé",
+      "unspecifiedHint": "Consommé sans lot (ou d'un lot sans prix) : son coût n'est pas précisé et n'est pas compté. Rien n'est estimé à sa place.",
+      "unspecifiedReason": {
+        "no_lot": "L'ERP ne dit pas de quel lot vient cette sortie : coût non précisé, non compté.",
+        "no_price": "Le lot n'a pas de prix : coût non précisé, non compté."
+      }
     },
     "produced": {
       "title": "Lots fabriqués",
@@ -3812,7 +3819,10 @@
       "gainEstimated": "Une partie du coût matière première est estimée au prix moyen (lots non précisés).",
       "expensesConverted": "{{count}} convertie(s) en {{currency}} au taux de leur date",
       "expensesExcluded": "{{count}} dans une devise sans taux de change, laissée(s) de côté",
-      "convertedPrice": "{{price}} au taux {{rate}}"
+      "convertedPrice": "{{price}} au taux {{rate}}",
+      "materialUnspecified": "Coût non précisé ({{count}} ligne(s))",
+      "materialUnspecifiedHint": "Consommations sans lot ou sans prix : non comptées, rien n'est estimé",
+      "gainPartial": "Gain partiel : {{count}} consommation(s) sans lot ni prix ne sont pas comptées (coût non précisé)."
     },
     "report": {
       "title": "Coûts et gains",

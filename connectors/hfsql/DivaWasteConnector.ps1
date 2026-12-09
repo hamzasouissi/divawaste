@@ -45,21 +45,21 @@ $Fields = @{
     materials            = @('reference', 'name', 'category', 'nature', 'unit', 'supplier', 'waste_type', 'width_cm', 'grammage_gsm', 'grammage_estimated',
                              'supplied_by_client', 'reference_price', 'reference_price_currency', 'reference_price_on', 'reference_price_source')
     articles             = @('reference', 'name', 'family', 'client', 'material', 'quantity_per_piece')
-    orders               = @('order_number', 'client', 'article', 'quantity', 'unit_price', 'ordered_on', 'currency')
+    orders               = @('order_number', 'client', 'article', 'quantity', 'unit_price', 'ordered_on', 'currency', 'status')
     manufacturing_orders = @('order_number', 'article', 'quantity_planned', 'client', 'started_on', 'finished_on', 'status', 'customer_order')
     of_sizes             = @('manufacturing_order', 'size', 'quantity')
     spreads              = @('manufacturing_order', 'material', 'length_m', 'layers_planned', 'layers_done', 'width_cm', 'cut_on', 'notes', 'external_reference')
     produced_lots        = @('lot_number', 'manufacturing_order', 'quantity', 'produced_on', 'status', 'delivered_on', 'external_reference')
     expenses             = @('manufacturing_order', 'reference', 'description', 'amount', 'category', 'incurred_on', 'currency')
     received_lots        = @('material', 'batch_number', 'supplier', 'received_on', 'batch_quantity', 'unit_price', 'currency', 'external_reference')
-    consumptions         = @('manufacturing_order', 'material', 'consumed_quantity', 'consumed_on', 'delivered_quantity')
+    consumptions         = @('manufacturing_order', 'material', 'batch_number', 'consumed_quantity', 'consumed_on', 'delivered_quantity')
     waste_lots           = @('site', 'zone', 'waste_type', 'material', 'material_quantity', 'material_unit', 'weight_estimated', 'generated_at', 'manufacturing_order', 'notes', 'external_reference')
 }
 # What makes a line the same line from one run to the next.
 $Keys = @{
     exchange_rates = @('currency', 'quote_currency', 'valid_from')
     suppliers = @('code'); clients = @('code'); materials = @('reference'); articles = @('reference', 'material')
-    orders = @('order_number'); manufacturing_orders = @('order_number'); received_lots = @('material', 'batch_number'); consumptions = @('manufacturing_order', 'material'); waste_lots = @('external_reference')
+    orders = @('order_number'); manufacturing_orders = @('order_number'); received_lots = @('material', 'batch_number'); consumptions = @('manufacturing_order', 'material', 'batch_number'); waste_lots = @('external_reference')
     of_sizes = @('manufacturing_order', 'size'); spreads = @('external_reference'); produced_lots = @('lot_number'); expenses = @('manufacturing_order', 'reference')
 }
 # What the lines of a target are known by in the targets after it (a material by its reference, an OF by its number).
@@ -324,10 +324,21 @@ function Read-Erp {
             external_reference = "HF-EXP-$($e.exp)-$($e.of)" })
     }
 
-    # Consumption of an OF: what left for it (trims, rolls) less what came back.
+    # Consumption of an OF: what left for it (trims, rolls) less what came back, lot by lot when the ERP names it.
     if ($ofs.Count -gt 0) {
         $consumed = @{}
-        $moves = Invoke-Query "SELECT IDOFabrication, IDMP, IDMP_Conteneur, TYPE, Qtte, DATE FROM MvtStock WHERE TYPE IN (6, 7, 14, 15, 17, 20, 21) AND IDOFabrication > 0 AND DATE >= $SinceSql"
+        # The received lots this run sends (below): a consumption names one of them, else it stays "lot non précisé".
+        $lotNumbers = @{}
+        foreach ($l in (Invoke-Query "SELECT DISTINCT m.IDMP, m.IDMP_Lot, l.NumLot FROM MvtStock m JOIN MP_Lot l ON l.IDMP_Lot = m.IDMP_Lot WHERE m.TYPE = 1 AND m.IDMP_Lot > 0 AND m.DATE >= $SinceSql").Rows) {
+            $n = Text $l.NumLot; if ($n -eq '') { $n = 'LOT-' + $l.IDMP_Lot }
+            $lotNumbers["$($l.IDMP)|$($l.IDMP_Lot)"] = $n
+        }
+        # The roll's lot when the move does not say it. QR is the quantity moved: Qtte is rounded, and on some exits of
+        # trims and packaging it holds the stock left (6094 cartons « for » an OF of 400 pieces that took 20).
+        $moves = Invoke-Query "SELECT m.IDOFabrication, m.IDMP, m.IDMP_Conteneur, m.TYPE, m.Qtte, m.QR, m.DATE, m.IDMP_Lot, c.IDMP_Lot AS roll_lot FROM MvtStock m LEFT JOIN MP_Conteneur c ON c.IDMP_Conteneur = m.IDMP_Conteneur WHERE m.TYPE IN (6, 7, 14, 15, 17, 20, 21) AND m.IDOFabrication > 0 AND m.DATE >= $SinceSql"
+        $lotOf = { param($m) $id = 0; if ($m.IDMP_Lot -isnot [DBNull] -and [int]$m.IDMP_Lot -gt 0) { $id = [int]$m.IDMP_Lot } elseif ($m.roll_lot -isnot [DBNull] -and [int]$m.roll_lot -gt 0) { $id = [int]$m.roll_lot }
+            if ($id -gt 0 -and $lotNumbers.ContainsKey("$($m.IDMP)|$id")) { return $lotNumbers["$($m.IDMP)|$id"] }; return '' }
+        $qtyOf = { param($m) if (@(6, 7) -contains [int]$m.TYPE -and $m.QR -isnot [DBNull] -and [double]$m.QR -ne 0) { return [math]::Abs([double]$m.QR) }; return [double]$m.Qtte }
         # What the store delivered to the cutting room for the OF (20: the rolls sent there, the workshop's « métrage livré
         # magasin »), each roll once (the ERP writes the move out of the store and into the cutting room). Not consumption:
         # the roll counts by its cut (7), what it really gave; what was delivered and never cut nor became waste is missing.
@@ -343,7 +354,7 @@ function Read-Erp {
                 $move = "$($m.IDMP_Conteneur)|$($m.IDOFabrication)|$($m.Qtte)|$(Day $m.DATE)"
                 if ([int]$m.IDMP_Conteneur -gt 0 -and $sentToCutting.ContainsKey($move)) { continue }
                 $sentToCutting[$move] = $true
-                $key = "$($m.IDOFabrication)|$($m.IDMP)"
+                $key = "$($m.IDOFabrication)|$($m.IDMP)|$(& $lotOf $m)"
                 $delivered[$key] = [double]$delivered[$key] + [double]$m.Qtte
                 continue
             }
@@ -353,22 +364,27 @@ function Read-Erp {
                 if ($sentOut.ContainsKey($move)) { continue }
                 $sentOut[$move] = $true
             }
-            $key = "$($m.IDOFabrication)|$($m.IDMP)"
-            $q = [double]$m.Qtte; if (@(14, 15, 17) -contains [int]$m.TYPE) { $q = -$q }
+            $key = "$($m.IDOFabrication)|$($m.IDMP)|$(& $lotOf $m)"
+            $q = & $qtyOf $m; if (@(14, 15, 17) -contains [int]$m.TYPE) { $q = -$q }
             if (-not $consumed.ContainsKey($key)) { $consumed[$key] = @{ qty = 0.0; last = [DateTime]::MinValue } }
             $consumed[$key].qty += $q
             if ($m.DATE -is [DateTime] -and $m.DATE -gt $consumed[$key].last) { $consumed[$key].last = $m.DATE }
         }
         # A fabric delivered and not cut yet is a line too: nothing consumed, its metres delivered.
         foreach ($key in $delivered.Keys) { if (-not $consumed.ContainsKey($key)) { $consumed[$key] = @{ qty = 0.0; last = [DateTime]::MinValue } } }
+        # A material whose consumption names its lots also gets its line without a lot, at 0 when nothing is left without
+        # one: DivaWaste then drops the line "lot non précisé" an earlier run sent (it would count twice).
+        $named = @{}
+        foreach ($key in @($consumed.Keys)) { $parts = $key.Split('|'); if ($parts[2] -ne '') { $named["$($parts[0])|$($parts[1])|"] = $true } }
+        foreach ($key in $named.Keys) { if (-not $consumed.ContainsKey($key)) { $consumed[$key] = @{ qty = 0.0; last = [DateTime]::MinValue } } }
         foreach ($key in $consumed.Keys) {
             $parts = $key.Split('|')
             $given = 0.0; if ($delivered.ContainsKey($key)) { $given = $delivered[$key] }
-            if ($consumed[$key].qty -le 0 -and $given -le 0) { continue }
+            if ($consumed[$key].qty -le 0 -and $given -le 0 -and -not ($parts[2] -eq '' -and $named.ContainsKey($key))) { continue }
             $material = & $materialRef $parts[1]
             if ($null -eq $material) { continue }
-            [void]$rows.consumptions.Add([ordered]@{ manufacturing_order = $ofs[$parts[0]]; material = $material; consumed_quantity = (Text ([math]::Max(0.0, $consumed[$key].qty)))
-                consumed_on = (Day $consumed[$key].last); delivered_quantity = $(if ($given -gt 0) { Text $given } else { '' }) })
+            [void]$rows.consumptions.Add([ordered]@{ manufacturing_order = $ofs[$parts[0]]; material = $material; batch_number = $parts[2]
+                consumed_quantity = (Text ([math]::Max(0.0, $consumed[$key].qty))); consumed_on = (Day $consumed[$key].last); delivered_quantity = $(if ($given -gt 0) { Text $given } else { '' }) })
         }
     }
 
@@ -445,7 +461,8 @@ function Read-Erp {
             if ($null -eq $price) { continue }
             $order = 'CMD-' + $row.order_number
             [void]$rows.orders.Add([ordered]@{ order_number = $order; client = $row.client; article = $row.article; quantity = $row.quantity_planned
-                unit_price = (Text ([math]::Round($price, 4))); ordered_on = $row.started_on; currency = $currency })
+                unit_price = (Text ([math]::Round($price, 4))); ordered_on = $row.started_on; currency = $currency
+                status = $(switch ([string]$row.status) { 'completed' { 'completed' } 'in_progress' { 'in_progress' } 'cancelled' { 'cancelled' } default { 'open' } }) })
             $row['customer_order'] = $order
         }
     }

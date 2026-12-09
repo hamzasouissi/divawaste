@@ -208,7 +208,7 @@ export interface ConsumptionLine {
    * lot = price of the received lot; client = supplied by the client, nothing paid; average = estimated at the average of
    * the material; reference = estimated at its reference price (last purchase); unknown = no price at all.
    */
-  basis: 'lot' | 'client' | 'average' | 'reference' | 'unknown' | null;
+  basis: 'lot' | 'client' | 'unspecified' | 'unknown' | null;
   reason: string | null;
   /** A lot bought in another currency: its own price before conversion. */
   source_unit_cost?: string | null;
@@ -239,6 +239,8 @@ export interface ConsumedMaterial {
   planned_cost: string | null;
   cost_known: string | null;
   cost_estimated: string | null;
+  /** Consumed without a lot (or a priced one): its cost is not specified, left out. */
+  unspecified_quantity?: string;
   unknown_quantity: string;
   cost: string | null;
   lines: ConsumptionLine[];
@@ -285,7 +287,7 @@ export interface OfExpense {
 /** What an OF cost and what it is worth, as far as it was recorded. Null figures are unknown, never zero. */
 export interface OfFinance {
   currency: string;
-  material_cost: { known: string; estimated: string; total: string; complete: boolean; unknown_lines: number };
+  material_cost: { known: string; estimated: string; total: string; complete: boolean; unknown_lines: number; unspecified_lines?: number };
   planned_material_cost: string | null;
   /** excluded: in a currency without a rate; converted: counted at the company's rate. */
   expenses: { total: string; by_category: Record<string, string>; excluded: number; converted?: number };
@@ -299,7 +301,7 @@ export interface OfFinance {
     /** A sale in another currency: that currency, the rate of the day it was ordered, its own price. */
     order_currency?: string | null; exchange_rate?: string | null; source_unit_price?: string | null;
   };
-  gain: { revenue: string | null; cost: string | null; amount: string | null; margin_pct: number | null; estimated: boolean; missing: string[] };
+  gain: { revenue: string | null; cost: string | null; amount: string | null; margin_pct: number | null; estimated: boolean; partial?: boolean; missing: string[] };
   warnings: string[];
 }
 

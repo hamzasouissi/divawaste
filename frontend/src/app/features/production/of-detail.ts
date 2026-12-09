@@ -583,8 +583,8 @@ export class ExpenseDialog {
                             <span class="delta" [class.over]="+m.variance > 0" [class.under]="+m.variance < 0">{{ m.variance | dwQty: m.unit : true }}</span>
                             @if (m.variance_pct !== null) { <div class="sub" [class.over]="m.variance_pct > 0" [class.under]="m.variance_pct < 0">{{ m.variance_pct > 0 ? '+' : '' }}{{ m.variance_pct | dwNumber: 1 }} %</div> } }</td>
                           @if (o.finance; as f) { <td class="num money-col">@if (m.lines.length === 0) { <span class="dw-faint">—</span> } @else if (m.supplied_by_client) { {{ 0 | dwMoney: f.currency }}
-                            <div class="sub"><span class="tag client" [title]="t('production.materials.suppliedByClientHint')">{{ t('production.consumed.client') }}</span></div> } @else if (m.cost === null) { <span class="tag missing" [title]="t('production.finance.materialUnknownHint')">{{ t('production.unknown') }}</span> } @else { {{ m.cost | dwMoney: f.currency }}
-                            @if (+(m.cost_estimated ?? 0) > 0) { <div class="sub"><span class="tag est" [title]="t(m.average_unit_cost ? 'production.consumed.averageHint' : 'production.consumed.referenceHint')">{{ t('production.estimated') }}</span></div> } }</td> }
+                            <div class="sub"><span class="tag client" [title]="t('production.materials.suppliedByClientHint')">{{ t('production.consumed.client') }}</span></div> } @else if (m.cost === null && +(m.unspecified_quantity ?? 0) > 0) { <span class="tag unknown" [title]="t('production.consumed.unspecifiedHint')">{{ t('production.consumed.unspecified') }}</span> } @else if (m.cost === null) { <span class="tag missing" [title]="t('production.finance.materialUnknownHint')">{{ t('production.unknown') }}</span> } @else { {{ m.cost | dwMoney: f.currency }}
+                            @if (+(m.unspecified_quantity ?? 0) > 0) { <div class="sub"><span class="tag unknown" [title]="t('production.consumed.unspecifiedHint')">{{ t('production.consumed.partlyUnspecified') }}</span></div> } }</td> }
                           <td class="chev">@if (m.lines.length > 0) { <button type="button" class="fold" [attr.aria-expanded]="open" [attr.aria-label]="t('production.consumed.lots')" (click)="$event.stopPropagation(); toggle(m.material)"><dw-icon>{{ open ? 'expand_less' : 'expand_more' }}</dw-icon></button> }</td>
                         </tr>
                         @if (open) {
@@ -605,9 +605,9 @@ export class ExpenseDialog {
                                         <td class="num">{{ line.unit_cost === null ? '—' : (line.unit_cost | dwMoney: f.currency) }}
                                           @if (line.source_unit_cost && line.source_currency) { <div class="sub">{{ line.source_unit_cost | dwMoney: line.source_currency : true }}</div> }</td>
                                         <td class="num">
-                                          @if (line.basis === 'unknown') { <span class="tag missing" [title]="t('production.costReason.' + (line.reason ?? 'no_price'))">{{ t('production.unknown') }}</span> }
+                                          @if (line.basis === 'unspecified') { <span class="tag unknown" [title]="t('production.consumed.unspecifiedReason.' + (line.reason ?? 'no_lot'))">{{ t('production.consumed.unspecified') }}</span> }
+                                          @else if (line.basis === 'unknown') { <span class="tag missing" [title]="t('production.costReason.' + (line.reason ?? 'no_price'))">{{ t('production.unknown') }}</span> }
                                           @else { {{ line.cost | dwMoney: f.currency }}
-                                            @if (line.basis === 'average' || line.basis === 'reference') { <span class="tag est" [title]="t(line.basis === 'average' ? 'production.consumed.averageHint' : 'production.consumed.referenceHint')">{{ t('production.estimated') }}</span> }
                                             @if (line.basis === 'client') { <span class="tag client" [title]="t('production.materials.suppliedByClientHint')">{{ t('production.consumed.client') }}</span> } }
                                         </td>
                                       }
@@ -677,6 +677,9 @@ export class ExpenseDialog {
                       @if (+f.material_cost.estimated > 0) {
                         <div><dt>{{ t('production.finance.materialEstimated') }}<small>{{ t('production.finance.materialEstimatedHint') }}</small></dt><dd>{{ f.material_cost.estimated | dwMoney: f.currency }}</dd></div>
                       }
+                      @if ((f.material_cost.unspecified_lines ?? 0) > 0) {
+                        <div><dt>{{ t('production.finance.materialUnspecified', { count: f.material_cost.unspecified_lines }) }}<small>{{ t('production.finance.materialUnspecifiedHint') }}</small></dt><dd>{{ t('production.consumed.unspecified') }}</dd></div>
+                      }
                       @if (f.material_cost.unknown_lines > 0) {
                         <div class="missing"><dt>{{ t('production.finance.materialUnknown', { count: f.material_cost.unknown_lines }) }}<small>{{ t('production.finance.materialUnknownHint') }}</small></dt><dd>{{ t('production.unknown') }}</dd></div>
                       }
@@ -719,7 +722,7 @@ export class ExpenseDialog {
                     <strong>{{ t('production.finance.gain') }}</strong>
                     <p>{{ t('production.finance.gainFormula') }}</p>
                     @if (f.gain.amount === null) { <p class="warn"><dw-icon>info</dw-icon>{{ t('production.finance.gainMissing') }} {{ reasons(f.gain.missing) }}</p> }
-                    @else if (f.gain.estimated) { <p class="warn"><dw-icon>info</dw-icon>{{ t('production.finance.gainEstimated') }}</p> }
+                    @else if (f.gain.partial) { <p class="warn"><dw-icon>info</dw-icon>{{ t('production.finance.gainPartial', { count: f.material_cost.unspecified_lines ?? 0 }) }}</p> }
                   </div>
                   <div class="amount">
                     @if (f.gain.amount !== null) {

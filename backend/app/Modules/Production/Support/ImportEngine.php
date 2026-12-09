@@ -72,7 +72,7 @@ final class ImportEngine
             'reference_price_source' => ['text', false]],
         'articles' => ['reference' => ['text', true], 'name' => ['text', false], 'family' => ['text', false], 'client' => ['text', false], 'material' => ['text', false], 'quantity_per_piece' => ['decimal', false]],
         'orders' => ['order_number' => ['text', true], 'client' => ['text', true], 'article' => ['text', true], 'quantity' => ['integer', true], 'unit_price' => ['decimal', false],
-            'ordered_on' => ['date', false], 'due_on' => ['date', false], 'currency' => ['text', false]],
+            'ordered_on' => ['date', false], 'due_on' => ['date', false], 'currency' => ['text', false], 'status' => ['text', false]],
         'manufacturing_orders' => ['order_number' => ['text', true], 'article' => ['text', true], 'quantity_planned' => ['integer', true], 'quantity_produced' => ['integer', false],
             'customer_order' => ['text', false], 'client' => ['text', false], 'started_on' => ['date', false], 'finished_on' => ['date', false],
             'step' => ['text', false], 'site' => ['text', false], 'pieces_done' => ['integer', false], 'material' => ['text', false], 'consumed_quantity' => ['decimal', false], 'batch_number' => ['text', false],
@@ -244,6 +244,11 @@ final class ImportEngine
             'inprogress' => 'in_progress', 'encours' => 'in_progress', 'lance' => 'in_progress', 'started' => 'in_progress', 'enproduction' => 'in_progress',
             'completed' => 'completed', 'termine' => 'completed', 'fini' => 'completed', 'cloture' => 'completed', 'clos' => 'completed', 'finished' => 'completed', 'done' => 'completed',
             'cancelled' => 'cancelled', 'canceled' => 'cancelled', 'annule' => 'cancelled'],
+        // Where a client order stands.
+        'order_status' => ['open' => 'open', 'ouverte' => 'open', 'ouvert' => 'open', 'nouvelle' => 'open', 'planned' => 'open', 'prevu' => 'open', 'planifie' => 'open', 'enattente' => 'open',
+            'inprogress' => 'in_progress', 'encours' => 'in_progress', 'lance' => 'in_progress', 'enproduction' => 'in_progress',
+            'completed' => 'completed', 'termine' => 'completed', 'terminee' => 'completed', 'livre' => 'completed', 'livree' => 'completed', 'soldee' => 'completed', 'cloture' => 'completed',
+            'cloturee' => 'completed', 'fini' => 'completed', 'done' => 'completed', 'cancelled' => 'cancelled', 'canceled' => 'cancelled', 'annule' => 'cancelled', 'annulee' => 'cancelled'],
     ];
 
     /** Words a file uses to say yes or no, for "this weight is an estimate". */
@@ -526,6 +531,7 @@ final class ImportEngine
         $clientId = $this->party(ProductionClient::class, $v['client'], 'clients', $also);
         $outcome = $this->upsert(CustomerOrder::class, ['order_number' => $v['order_number']], array_filter([
             'production_client_id' => $clientId, 'ordered_on' => $v['ordered_on'], 'due_on' => $v['due_on'],
+            'status' => $v['status'] === null ? null : $this->word('order_status', $v['status'], 'orders.status'),
             // Its prices are in this currency (the ERP's invoices in euros, say); none said: the company's.
             'currency_code' => $this->currency($v['currency']),
         ], fn ($value) => $value !== null));
@@ -733,6 +739,17 @@ final class ImportEngine
         $exists = DB::table('production_order_consumptions')->where('production_order_id', $of->id)->where('raw_material_id', $material->id)
             ->where(fn ($query) => $batchId === null ? $query->whereNull('raw_material_batch_id') : $query->where('raw_material_batch_id', $batchId))
             ->where(fn ($query) => $stepId === null ? $query->whereNull('production_step_id') : $query->where('production_step_id', $stepId))->exists();
+        // Nothing left without a lot (all of it now named by its lots): the line "lot non précisé" goes, it would count twice.
+        if ($batchId === null && bccomp((string) $v['consumed_quantity'], '0', 3) === 0 && bccomp((string) ($v['delivered_quantity'] ?? '0'), '0', 3) === 0) {
+            if (! $exists) {
+                return 'unchanged';
+            }
+            DB::table('production_order_consumptions')->where('production_order_id', $of->id)->where('raw_material_id', $material->id)->whereNull('raw_material_batch_id')
+                ->where(fn ($query) => $stepId === null ? $query->whereNull('production_step_id') : $query->where('production_step_id', $stepId))->delete();
+            LotCost::refreshOrders([(int) $of->id]);
+
+            return 'updated';
+        }
         $changed = $this->sync('production_order_consumptions', ['production_order_id' => $of->id, 'raw_material_id' => $material->id, 'raw_material_batch_id' => $batchId, 'production_step_id' => $stepId],
             array_filter(['quantity' => $v['consumed_quantity'], 'delivered_quantity' => $v['delivered_quantity'],
                 'site_id' => $v['site'] === null ? null : $this->site($companyId, $v['site'], 'consumptions.site'), 'consumed_on' => $v['consumed_on']],

@@ -3690,7 +3690,14 @@
       "client": "Client",
       "referenceHint": "No received lot has a price: estimated at the material's reference price (its last purchase).",
       "delivered": "delivered to cutting: {{quantity}}",
-      "deliveredHint": "Rolls the store sent to the cutting room for this order (ERP). Delivered less cut, offcuts and defects: the missing metres."
+      "deliveredHint": "Rolls the store sent to the cutting room for this order (ERP). Delivered less cut, offcuts and defects: the missing metres.",
+      "unspecified": "Not specified",
+      "partlyUnspecified": "partly not specified",
+      "unspecifiedHint": "Consumed without a lot (or from a lot with no price): its cost is not specified and not counted. Nothing is estimated instead.",
+      "unspecifiedReason": {
+        "no_lot": "The ERP does not say which lot this exit came from: cost not specified, not counted.",
+        "no_price": "The lot has no price: cost not specified, not counted."
+      }
     },
     "produced": {
       "title": "Produced lots",
@@ -3812,7 +3819,10 @@
       "gainEstimated": "Part of the raw material cost is estimated at the average price (lots not specified).",
       "expensesConverted": "{{count}} converted to {{currency}} at the rate of their date",
       "expensesExcluded": "{{count}} in a currency without an exchange rate, left out",
-      "convertedPrice": "{{price}} at the rate {{rate}}"
+      "convertedPrice": "{{price}} at the rate {{rate}}",
+      "materialUnspecified": "Cost not specified ({{count}} line(s))",
+      "materialUnspecifiedHint": "Consumptions without a lot or a price: not counted, nothing estimated",
+      "gainPartial": "Partial gain: {{count}} consumption(s) without a lot or a price are not counted (cost not specified)."
     },
     "report": {
       "title": "Costs and gains",

@@ -13,10 +13,9 @@ use Illuminate\Support\Facades\DB;
  * COST OF MATERIALS. A material the client supplies (work "à façon") costs the company nothing: 0, said as such. A
  * consumption that names its received lot costs `quantity × unit cost of that lot` (the price paid for that delivery,
  * its delivery cost spread over its quantity): the actual cost. A lot used by several orders is therefore charged to
- * each one for what it consumed, never in full. A consumption whose lot is not known (or not priced) is ESTIMATED at
- * the average price of the priced lots of its material, weighted by their quantities, else at the material's reference
- * price (its last purchase), and counted apart. A consumption that has none is UNKNOWN: it is reported as missing,
- * never counted as zero.
+ * each one for what it consumed, never in full. A consumption whose lot is not known (or not priced) is NOT SPECIFIED:
+ * nothing is estimated in its place (no average, no reference price), it is left out of the cost and said, line by
+ * line. A priced lot whose currency has no rate is UNKNOWN: reported as missing, never counted as zero.
  *
  * REVENUE. The price is the one agreed on the order line of the article. The value of the production is
  * `pieces made × that price`, less the share of the discount of the order. What was really invoiced is the invoices
@@ -24,8 +23,8 @@ use Illuminate\Support\Facades\DB;
  * has a single OF — otherwise it stays at the level of the order.
  *
  * GAIN. `value of the production − recorded costs (materials + other expenses)`. A gross figure on recorded costs:
- * no overheads, no labour unless entered as an expense. It is given only when the price, the production and the cost
- * of every consumption are known.
+ * no overheads, no labour unless entered as an expense. It is given when the price and the production are known; the
+ * consumptions whose cost is not specified are left out of it, and it says so (partial).
  *
  * Amounts are excluding tax, in the currency of the company: an amount in another currency is converted at the
  * company's rate of its date (a lot at its reception, an expense when incurred, a sale when ordered, an invoice when
@@ -207,6 +206,7 @@ final class ProductionFinance
             $known = '0.000';
             $estimated = '0.000';
             $unknownLines = 0;
+            $unspecifiedLines = 0;
             $plannedCost = '0.000';
             $materialRows = [];
             foreach ($rows as $materialId => $row) {
@@ -214,15 +214,15 @@ final class ProductionFinance
                 $client = (bool) $material->supplied_by_client;
                 $materialAverage = $client ? null : ($average[$materialId] ?? null);
                 $reference = self::referenceUnitCost($material, $rates);
-                // What a consumption without a priced lot is estimated at: the average of the priced lots, else the reference price.
+                // Only the plan is priced at the material's usual price (average of its priced lots, else its reference price).
                 $usual = $materialAverage ?? $reference;
-                $usualBasis = $materialAverage !== null ? 'average' : 'reference';
                 $consumed = '0.000';
                 $toCutting = null;
                 $allocated = '0.000';
                 $rowKnown = '0.000';
                 $rowEstimated = '0.000';
                 $rowUnknown = '0.000';
+                $rowUnspecified = '0.000';
                 $detail = [];
                 foreach ($row['lines'] as $line) {
                     $quantity = (string) $line->quantity;
@@ -244,17 +244,18 @@ final class ProductionFinance
                             [$sourceUnit, $sourceCurrency] = [bcadd($own, '0', 4), $batch->currency_code];
                         }
                     }
-                    if ($basis === 'unknown' && $reason !== 'currency' && $usual !== null) {
-                        // The lot is not known, or not priced: nothing is invented about it, the usual price of the material is used and said.
-                        [$unit, $basis, $reason] = [$usual, $usualBasis, null];
+                    if ($basis === 'unknown' && $reason !== 'currency') {
+                        // No lot named, or one without a price: nothing is estimated in its place. Not specified, left out of the cost.
+                        [$unit, $basis, $reason] = [null, 'unspecified', $batch === null ? 'no_lot' : 'no_price'];
                     }
                     $cost = $unit === null ? null : bcmul($quantity, $unit, 3);
                     match ($basis) {
                         'lot', 'client' => $rowKnown = bcadd($rowKnown, (string) $cost, 3),
-                        'average', 'reference' => $rowEstimated = bcadd($rowEstimated, (string) $cost, 3),
+                        'unspecified' => $rowUnspecified = bcadd($rowUnspecified, $quantity, 3),
                         default => $rowUnknown = bcadd($rowUnknown, $quantity, 3),
                     };
                     $unknownLines += $basis === 'unknown' ? 1 : 0;
+                    $unspecifiedLines += $basis === 'unspecified' && bccomp($quantity, '0', 3) > 0 ? 1 : 0;
                     $detail[] = [
                         'batch' => $batch?->ulid, 'batch_number' => $batch?->batch_number,
                         'supplier' => $batch === null || $batch->supplier === null ? null : ['ulid' => $batch->supplier, 'name' => $batch->supplier_name],
@@ -284,7 +285,9 @@ final class ProductionFinance
                     'average_unit_cost' => $materialAverage === null ? null : bcadd($materialAverage, '0', 4),
                     'supplied_by_client' => $client, 'reference_unit_cost' => $reference === null ? null : bcadd($reference, '0', 4),
                     'planned_cost' => $rowPlannedCost, 'cost_known' => $rowKnown, 'cost_estimated' => $rowEstimated, 'unknown_quantity' => $rowUnknown,
-                    'cost' => bccomp($rowUnknown, '0', 3) > 0 ? null : bcadd($rowKnown, $rowEstimated, 3),
+                    // What was consumed without a lot (or a priced one): its cost is not specified.
+                    'unspecified_quantity' => $rowUnspecified,
+                    'cost' => bccomp($rowUnknown, '0', 3) > 0 || (bccomp($rowUnspecified, '0', 3) > 0 && bccomp($rowKnown, '0', 3) === 0 && ! $client) ? null : $rowKnown,
                     'lines' => $detail,
                 ];
             }
@@ -296,10 +299,10 @@ final class ProductionFinance
             if ($hasPlan && ! $hasConsumption) {
                 $warnings[] = 'no_consumption';
             }
-            if (bccomp($estimated, '0', 3) > 0) {
-                $warnings[] = 'estimated_material_cost';
+            if ($unspecifiedLines > 0) {
+                $warnings[] = 'unspecified_material_cost';
             }
-            $materialComplete = $unknownLines === 0 && ($hasConsumption || ! $hasPlan);
+            $materialComplete = $unknownLines === 0 && $unspecifiedLines === 0 && ($hasConsumption || ! $hasPlan);
 
             // --- Other expenses.
             $expenseTotal = '0.000';
@@ -398,7 +401,8 @@ final class ProductionFinance
                 $revenueMissing, $revenueMissing === null && $quantity === null ? 'no_production' : null,
                 $unknownLines > 0 ? 'unknown_material_cost' : null, $hasPlan && ! $hasConsumption ? 'no_consumption' : null, $excluded > 0 ? 'expense_currency' : null,
             ]));
-            $gain = ['revenue' => null, 'cost' => null, 'amount' => null, 'margin_pct' => null, 'estimated' => bccomp($estimated, '0', 3) > 0, 'missing' => $missing];
+            // Partial: consumptions whose cost is not specified are left out of it.
+            $gain = ['revenue' => null, 'cost' => null, 'amount' => null, 'margin_pct' => null, 'estimated' => false, 'partial' => $unspecifiedLines > 0, 'missing' => $missing];
             if ($missing === [] && $revenue['produced_value'] !== null) {
                 $gain['revenue'] = $revenue['produced_value'];
                 $gain['cost'] = $totalCost;
@@ -409,7 +413,7 @@ final class ProductionFinance
             $result[$id] = [
                 'currency' => $rates->currency,
                 'materials' => $materialRows,
-                'material_cost' => ['known' => $known, 'estimated' => $estimated, 'total' => $materialTotal, 'complete' => $materialComplete, 'unknown_lines' => $unknownLines],
+                'material_cost' => ['known' => $known, 'estimated' => $estimated, 'total' => $materialTotal, 'complete' => $materialComplete, 'unknown_lines' => $unknownLines, 'unspecified_lines' => $unspecifiedLines],
                 'planned_material_cost' => $hasPlan ? $plannedCost : null,
                 'expenses' => ['total' => $expenseTotal, 'by_category' => $byCategory, 'excluded' => $excluded, 'converted' => $converted],
                 'total_cost' => $totalCost, 'cost_complete' => $costComplete,
