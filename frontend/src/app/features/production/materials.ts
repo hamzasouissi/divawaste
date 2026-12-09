@@ -147,6 +147,19 @@ export const MATERIAL_KINDS: { code: MaterialKind; icon: string }[] = [
               @if (composition.length > 0 && total() !== 100) { <small class="dw-field-error" role="alert">{{ t('production.materials.total', { total: total() | dwNumber: 2 }) }}</small> }
             </section>
 
+            <section class="dw-span-2 part">
+              <h3 class="dw-h3">{{ t('production.materials.supply') }}</h3>
+              <dw-checkbox formControlName="supplied_by_client">{{ t('production.materials.suppliedByClient') }}</dw-checkbox>
+              <p class="dw-faint">{{ t(v().supplied_by_client ? 'production.materials.suppliedByClientHint' : 'production.materials.boughtHint') }}</p>
+            </section>
+            @if (money && !v().supplied_by_client) {
+              <dw-field [label]="t('production.materials.referencePrice', { unit: unitName() })">
+                <input pInputText formControlName="reference_price" inputmode="decimal" />
+                <small dwHint>{{ t('production.materials.referencePriceHint') }}</small>
+              </dw-field>
+              <dw-field [label]="t('production.currency')"><input pInputText formControlName="reference_price_currency" maxlength="3" [placeholder]="currency" class="dw-mono" /></dw-field>
+            }
+
             <dw-field class="dw-span-2" [label]="t('fields.notes')"><textarea pTextarea formControlName="notes" rows="2" maxlength="1000"></textarea></dw-field>
             @if (data) { <dw-checkbox class="dw-span-2" formControlName="is_active">{{ t('common.active') }}</dw-checkbox> }
           </div>
@@ -200,7 +213,11 @@ export class MaterialDialog {
   protected readonly partyLabel = partyLabel;
   private readonly reference = inject(ReferenceData);
   private readonly dialogs = inject(Dialogs);
-  protected readonly canCreateType = inject(Session).can('waste_types.manage');
+  private readonly session = inject(Session);
+  protected readonly canCreateType = this.session.can('waste_types.manage');
+  /** Who sees amounts gives the reference price, in the company's currency unless said otherwise. */
+  protected readonly money = this.session.can('production.finance.view');
+  protected readonly currency = this.session.company()?.currency_code ?? '';
   protected readonly wasteTypes = signal<WasteType[]>([]);
   /** The waste it leaves, each type with its calculation. */
   protected readonly waste = this.fb.array((this.data?.waste_types_inherited ? [] : (this.data?.waste_types ?? []))
@@ -227,6 +244,9 @@ export class MaterialDialog {
     notes: [this.data?.notes ?? ''],
     is_active: [this.data?.is_active ?? true],
     composition: this.composition,
+    supplied_by_client: [this.data?.supplied_by_client ?? false],
+    reference_price: [this.data?.reference_price ? String(+this.data.reference_price) : '', Validators.pattern(/^\d+([.,]\d{1,6})?$/)],
+    reference_price_currency: [this.data?.reference_price_currency ?? ''],
   });
   protected readonly v = toSignal(this.form.valueChanges.pipe(map(() => this.form.getRawValue())), { initialValue: this.form.getRawValue() });
   private readonly lines = toSignal(this.composition.valueChanges, { initialValue: this.composition.getRawValue() });
@@ -381,8 +401,13 @@ export class MaterialDialog {
     this.busy.set(true);
     const value = this.form.getRawValue();
     const metres = value.unit === 'm';
+    const { reference_price, reference_price_currency, ...rest } = value;
+    // The price is sent only by who sees amounts: for the others it stays as it is.
+    const price = this.money ? { reference_price: decimal(reference_price),
+      reference_price_currency: reference_price.trim() ? (reference_price_currency.trim().toUpperCase() || this.currency) : null } : {};
     const body = blankToNull({
-      ...value,
+      ...rest,
+      ...price,
       kind: value.kind || null,
       grammage_gsm: metres ? decimal(value.grammage_gsm) : null, width_cm: metres ? decimal(value.width_cm) : null,
       unit_weight_kg: metres ? null : decimal(value.unit_weight_kg),

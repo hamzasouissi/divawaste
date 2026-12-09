@@ -2,6 +2,7 @@
 
 namespace App\Modules\Production\Support;
 
+use App\Modules\Tenancy\Support\ExchangeRates;
 use App\Modules\Tenancy\TenantContext;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -9,11 +10,13 @@ use Illuminate\Support\Facades\DB;
 /**
  * What a manufacturing order cost and what it brings in, from what was recorded — and only from that.
  *
- * COST OF MATERIALS. A consumption that names its received lot costs `quantity × unit cost of that lot` (the price
- * paid for that delivery, its delivery cost spread over its quantity): the actual cost. A lot used by several orders
- * is therefore charged to each one for what it consumed, never in full. A consumption whose lot is not known is
- * ESTIMATED at the average price of the priced lots of its material, weighted by their quantities, and counted apart.
- * A consumption that has neither is UNKNOWN: it is reported as missing, never counted as zero.
+ * COST OF MATERIALS. A material the client supplies (work "à façon") costs the company nothing: 0, said as such. A
+ * consumption that names its received lot costs `quantity × unit cost of that lot` (the price paid for that delivery,
+ * its delivery cost spread over its quantity): the actual cost. A lot used by several orders is therefore charged to
+ * each one for what it consumed, never in full. A consumption whose lot is not known (or not priced) is ESTIMATED at
+ * the average price of the priced lots of its material, weighted by their quantities, else at the material's reference
+ * price (its last purchase), and counted apart. A consumption that has none is UNKNOWN: it is reported as missing,
+ * never counted as zero.
  *
  * REVENUE. The price is the one agreed on the order line of the article. The value of the production is
  * `pieces made × that price`, less the share of the discount of the order. What was really invoiced is the invoices
@@ -24,7 +27,9 @@ use Illuminate\Support\Facades\DB;
  * no overheads, no labour unless entered as an expense. It is given only when the price, the production and the cost
  * of every consumption are known.
  *
- * Amounts are excluding tax, in the currency of the company; an amount in another currency is left out and reported.
+ * Amounts are excluding tax, in the currency of the company: an amount in another currency is converted at the
+ * company's rate of its date (a lot at its reception, an expense when incurred, a sale when ordered, an invoice when
+ * issued); without a rate it is left out and reported.
  */
 final class ProductionFinance
 {
@@ -33,6 +38,42 @@ final class ProductionFinance
     public function currency(): string
     {
         return (string) DB::table('companies')->where('id', $this->context->companyId())->value('currency_code');
+    }
+
+    /** The company's exchange rates, into its currency. */
+    public function rates(): ExchangeRates
+    {
+        return ExchangeRates::forCompany($this->context->companyId());
+    }
+
+    /**
+     * What one unit of a received lot cost in the company's currency, at the rate of the day it was received; null when
+     * it has no price or its currency has no rate.
+     */
+    public static function lotUnitCostIn(object $batch, ExchangeRates $rates): ?string
+    {
+        $unit = self::lotUnitCost($batch);
+
+        return $unit === null ? null : $rates->convert($unit, $batch->currency_code ?? null, isset($batch->received_on) ? (string) $batch->received_on : null);
+    }
+
+    /** What the delivery was bought for, in the company's currency at the rate of its reception. */
+    public static function lotPurchaseValueIn(object $batch, ExchangeRates $rates): ?string
+    {
+        $value = self::lotPurchaseValue($batch);
+
+        return $value === null ? null : $rates->convert($value, $batch->currency_code ?? null, isset($batch->received_on) ? (string) $batch->received_on : null, 3);
+    }
+
+    /** A material's reference price (its last purchase) in the company's currency, at the rate of its date. */
+    public static function referenceUnitCost(object $material, ExchangeRates $rates): ?string
+    {
+        if ((bool) ($material->supplied_by_client ?? false) || ($material->reference_price ?? null) === null) {
+            return null;
+        }
+
+        return $rates->convert((string) $material->reference_price, $material->reference_price_currency ?? null,
+            ($material->reference_price_on ?? null) === null ? null : (string) $material->reference_price_on);
     }
 
     /**
@@ -83,17 +124,17 @@ final class ProductionFinance
     }
 
     /**
-     * The average price of a material over its priced lots, weighted by their quantities (lots without a quantity
-     * weigh one unit each). Null when no lot of the material has a price in the currency of the company.
+     * The average price of a material over its priced lots, in the company's currency, weighted by their quantities
+     * (lots without a quantity weigh one unit each). Null when no lot of the material has a price that converts.
      *
      * @param  Collection<int, \stdClass>  $batches  the lots of one material
      */
-    public static function averageUnitCost(Collection $batches, string $currency): ?string
+    public static function averageUnitCost(Collection $batches, ExchangeRates $rates): ?string
     {
         $value = '0';
         $weight = '0';
         foreach ($batches as $batch) {
-            $unit = ($batch->currency_code ?? $currency) === $currency ? self::lotUnitCost($batch) : null;
+            $unit = self::lotUnitCostIn($batch, $rates);
             if ($unit === null) {
                 continue;
             }
@@ -116,7 +157,7 @@ final class ProductionFinance
             return [];
         }
         $companyId = $this->context->companyId();
-        $currency = $this->currency();
+        $rates = $this->rates();
         $ids = $orders->keys()->all();
 
         $consumptions = DB::table('production_order_consumptions as c')
@@ -128,23 +169,23 @@ final class ProductionFinance
             ->get(['article_id', 'raw_material_id', 'quantity_per_piece'])->groupBy('article_id');
         $materialIds = $consumptions->flatten(1)->pluck('raw_material_id')->merge($planned->flatten(1)->pluck('raw_material_id'))->unique()->values();
         $materials = DB::table('raw_materials as m')->join('units as u', 'u.id', '=', 'm.unit_id')->whereIn('m.id', $materialIds)
-            ->get(['m.id', 'm.ulid', 'm.reference', 'm.name', 'm.kind', 'u.code as unit'])->keyBy('id');
+            ->get(['m.id', 'm.ulid', 'm.reference', 'm.name', 'm.kind', 'u.code as unit', 'm.supplied_by_client', 'm.reference_price', 'm.reference_price_currency', 'm.reference_price_on'])->keyBy('id');
         $batches = DB::table('raw_material_batches as b')->leftJoin('production_suppliers as s', 's.id', '=', 'b.production_supplier_id')
             ->where('b.company_id', $companyId)->whereIn('b.raw_material_id', $materialIds)
-            ->get(['b.id', 'b.ulid', 'b.raw_material_id', 'b.batch_number', 'b.quantity', 'b.unit_price', 'b.total_amount', 'b.delivery_cost', 'b.currency_code', 's.ulid as supplier', 's.name as supplier_name']);
+            ->get(['b.id', 'b.ulid', 'b.raw_material_id', 'b.batch_number', 'b.received_on', 'b.quantity', 'b.unit_price', 'b.total_amount', 'b.delivery_cost', 'b.currency_code', 's.ulid as supplier', 's.name as supplier_name']);
         $batchById = $batches->keyBy('id');
-        $average = $batches->groupBy('raw_material_id')->map(fn (Collection $lots) => self::averageUnitCost($lots, $currency));
+        $average = $batches->groupBy('raw_material_id')->map(fn (Collection $lots) => self::averageUnitCost($lots, $rates));
 
         $expenses = DB::table('production_order_expenses')->where('company_id', $companyId)->whereIn('production_order_id', $ids)
-            ->get(['production_order_id', 'category', 'amount', 'currency_code'])->groupBy('production_order_id');
+            ->get(['production_order_id', 'category', 'amount', 'currency_code', 'incurred_on'])->groupBy('production_order_id');
         $produced = DB::table('produced_lots')->where('company_id', $companyId)->whereIn('production_order_id', $ids)->where('status', '!=', 'cancelled')
             ->get(['production_order_id', 'quantity', 'status'])->groupBy('production_order_id');
 
         $orderIds = $orders->pluck('customer_order_id')->filter()->unique()->values();
-        $customerOrders = DB::table('customer_orders')->whereIn('id', $orderIds)->get(['id', 'ulid', 'order_number', 'currency_code', 'discount_amount'])->keyBy('id');
+        $customerOrders = DB::table('customer_orders')->whereIn('id', $orderIds)->get(['id', 'ulid', 'order_number', 'currency_code', 'discount_amount', 'ordered_on'])->keyBy('id');
         $lines = DB::table('customer_order_lines')->whereIn('customer_order_id', $orderIds)->get(['customer_order_id', 'article_id', 'quantity', 'unit_price'])->groupBy('customer_order_id');
         $invoices = DB::table('customer_order_invoices')->where('company_id', $companyId)->whereIn('customer_order_id', $orderIds)
-            ->get(['customer_order_id', 'production_order_id', 'kind', 'amount', 'currency_code'])->groupBy('customer_order_id');
+            ->get(['customer_order_id', 'production_order_id', 'kind', 'amount', 'currency_code', 'issued_on'])->groupBy('customer_order_id');
         // How many live OFs each order has: an invoice of the order belongs to its OF only when there is a single one.
         $siblings = DB::table('production_orders')->where('company_id', $companyId)->whereIn('customer_order_id', $orderIds)->where('status', '!=', 'cancelled')
             ->groupBy('customer_order_id')->pluck(DB::raw('COUNT(*)'), 'customer_order_id');
@@ -170,7 +211,12 @@ final class ProductionFinance
             $materialRows = [];
             foreach ($rows as $materialId => $row) {
                 $material = $materials[$materialId];
-                $materialAverage = $average[$materialId] ?? null;
+                $client = (bool) $material->supplied_by_client;
+                $materialAverage = $client ? null : ($average[$materialId] ?? null);
+                $reference = self::referenceUnitCost($material, $rates);
+                // What a consumption without a priced lot is estimated at: the average of the priced lots, else the reference price.
+                $usual = $materialAverage ?? $reference;
+                $usualBasis = $materialAverage !== null ? 'average' : 'reference';
                 $consumed = '0.000';
                 $allocated = '0.000';
                 $rowKnown = '0.000';
@@ -182,21 +228,28 @@ final class ProductionFinance
                     $batch = $line->raw_material_batch_id === null ? null : ($batchById[$line->raw_material_batch_id] ?? null);
                     $consumed = bcadd($consumed, $quantity, 3);
                     [$unit, $basis, $reason] = [null, 'unknown', 'no_price'];
+                    [$sourceUnit, $sourceCurrency] = [null, null];
                     if ($batch !== null) {
                         $allocated = bcadd($allocated, $quantity, 3);
-                        if (($batch->currency_code ?? $currency) !== $currency) {
-                            $reason = 'currency';
-                        } elseif (($unit = self::lotUnitCost($batch)) !== null) {
-                            [$basis, $reason] = ['lot', null];
+                    }
+                    if ($client) {
+                        // Supplied by the client: nothing paid for it.
+                        [$unit, $basis, $reason] = ['0', 'client', null];
+                    } elseif ($batch !== null && ($own = self::lotUnitCost($batch)) !== null) {
+                        $unit = $rates->convert($own, $batch->currency_code, $batch->received_on ?? $line->consumed_on);
+                        [$basis, $reason] = $unit === null ? ['unknown', 'currency'] : ['lot', null];
+                        if (! $rates->isOwn($batch->currency_code)) {
+                            [$sourceUnit, $sourceCurrency] = [bcadd($own, '0', 4), $batch->currency_code];
                         }
-                    } elseif ($materialAverage !== null) {
-                        // The lot is not known: nothing is invented about it, the usual price of the material is used and said.
-                        [$unit, $basis, $reason] = [$materialAverage, 'average', null];
+                    }
+                    if ($basis === 'unknown' && $reason !== 'currency' && $usual !== null) {
+                        // The lot is not known, or not priced: nothing is invented about it, the usual price of the material is used and said.
+                        [$unit, $basis, $reason] = [$usual, $usualBasis, null];
                     }
                     $cost = $unit === null ? null : bcmul($quantity, $unit, 3);
                     match ($basis) {
-                        'lot' => $rowKnown = bcadd($rowKnown, (string) $cost, 3),
-                        'average' => $rowEstimated = bcadd($rowEstimated, (string) $cost, 3),
+                        'lot', 'client' => $rowKnown = bcadd($rowKnown, (string) $cost, 3),
+                        'average', 'reference' => $rowEstimated = bcadd($rowEstimated, (string) $cost, 3),
                         default => $rowUnknown = bcadd($rowUnknown, $quantity, 3),
                     };
                     $unknownLines += $basis === 'unknown' ? 1 : 0;
@@ -206,11 +259,14 @@ final class ProductionFinance
                         'quantity' => $quantity, 'step' => $line->step, 'step_name' => $line->step_name === null ? null : json_decode((string) $line->step_name, true),
                         'site' => $line->site, 'site_name' => $line->site_name, 'consumed_on' => $line->consumed_on, 'notes' => $line->notes,
                         'unit_cost' => $unit === null ? null : bcadd($unit, '0', 4), 'cost' => $cost, 'basis' => $basis, 'reason' => $reason,
+                        // A lot bought in another currency: its own price, before conversion.
+                        'source_unit_cost' => $sourceUnit, 'source_currency' => $sourceCurrency,
                     ];
                 }
                 $known = bcadd($known, $rowKnown, 3);
                 $estimated = bcadd($estimated, $rowEstimated, 3);
-                $rowPlannedCost = $row['planned'] === null || $materialAverage === null ? null : bcmul($row['planned'], $materialAverage, 3);
+                $plannedUnit = $client ? '0' : $usual;
+                $rowPlannedCost = $row['planned'] === null || $plannedUnit === null ? null : bcmul($row['planned'], $plannedUnit, 3);
                 $plannedCost = $plannedCost === null || ($row['planned'] !== null && $rowPlannedCost === null) ? null : bcadd($plannedCost, $rowPlannedCost ?? '0', 3);
                 $variance = $row['planned'] === null || $row['lines'] === [] ? null : bcsub($consumed, $row['planned'], 3);
                 $materialRows[] = [
@@ -222,6 +278,7 @@ final class ProductionFinance
                     // How much of what was consumed names its received lot.
                     'allocated' => $allocated, 'unallocated' => bcsub($consumed, $allocated, 3),
                     'average_unit_cost' => $materialAverage === null ? null : bcadd($materialAverage, '0', 4),
+                    'supplied_by_client' => $client, 'reference_unit_cost' => $reference === null ? null : bcadd($reference, '0', 4),
                     'planned_cost' => $rowPlannedCost, 'cost_known' => $rowKnown, 'cost_estimated' => $rowEstimated, 'unknown_quantity' => $rowUnknown,
                     'cost' => bccomp($rowUnknown, '0', 3) > 0 ? null : bcadd($rowKnown, $rowEstimated, 3),
                     'lines' => $detail,
@@ -244,14 +301,17 @@ final class ProductionFinance
             $expenseTotal = '0.000';
             $byCategory = [];
             $excluded = 0;
+            $converted = 0;
             foreach ($expenses[$id] ?? [] as $expense) {
-                if ($expense->currency_code !== $currency) {
+                $amount = $rates->convert((string) $expense->amount, $expense->currency_code, $expense->incurred_on, 3);
+                if ($amount === null) {
                     $excluded++;
 
                     continue;
                 }
-                $expenseTotal = bcadd($expenseTotal, (string) $expense->amount, 3);
-                $byCategory[$expense->category] = bcadd($byCategory[$expense->category] ?? '0', (string) $expense->amount, 3);
+                $converted += $rates->isOwn($expense->currency_code) ? 0 : 1;
+                $expenseTotal = bcadd($expenseTotal, $amount, 3);
+                $byCategory[$expense->category] = bcadd($byCategory[$expense->category] ?? '0', $amount, 3);
             }
             if ($excluded > 0) {
                 $warnings[] = 'expense_currency';
@@ -270,23 +330,31 @@ final class ProductionFinance
             $orderLines = $customerOrder === null ? collect() : ($lines[$customerOrder->id] ?? collect());
             $line = $orderLines->firstWhere('article_id', $order->article_id);
             $revenue = ['unit_price' => null, 'net_unit_price' => null, 'planned_value' => null, 'produced_value' => null, 'delivered_value' => null,
-                'order' => null, 'order_value' => null, 'invoiced' => null, 'invoiced_scope' => null, 'uninvoiced' => null];
+                'order' => null, 'order_value' => null, 'invoiced' => null, 'invoiced_scope' => null, 'uninvoiced' => null,
+                'order_currency' => null, 'exchange_rate' => null, 'source_unit_price' => null];
             $revenueMissing = null;
+            // A sale in another currency: its prices at the rate of the day it was ordered.
+            $orderRate = $customerOrder === null ? null : $rates->rate($customerOrder->currency_code, $customerOrder->ordered_on);
             if ($customerOrder === null) {
                 $revenueMissing = 'no_order';
-            } elseif (($customerOrder->currency_code ?? $currency) !== $currency) {
+            } elseif ($orderRate === null) {
                 $revenueMissing = 'order_currency';
             } else {
                 $revenue['order'] = ['ulid' => $customerOrder->ulid, 'order_number' => $customerOrder->order_number];
+                if (! $rates->isOwn($customerOrder->currency_code)) {
+                    $revenue['order_currency'] = $customerOrder->currency_code;
+                    $revenue['exchange_rate'] = bcadd($orderRate, '0', 8);
+                }
                 // The value of the whole order, when every line has its price.
                 $gross = $orderLines->contains(fn ($l) => $l->unit_price === null) || $orderLines->isEmpty() ? null
-                    : $orderLines->reduce(fn (string $sum, $l) => bcadd($sum, bcmul((string) $l->quantity, (string) $l->unit_price, 3), 3), '0');
-                $discount = (string) ($customerOrder->discount_amount ?? '0');
+                    : $orderLines->reduce(fn (string $sum, $l) => bcadd($sum, bcmul(bcmul((string) $l->quantity, (string) $l->unit_price, 6), $orderRate, 6), 3), '0');
+                $discount = bcmul((string) ($customerOrder->discount_amount ?? '0'), $orderRate, 3);
                 $revenue['order_value'] = $gross === null ? null : bcsub($gross, $discount, 3);
                 if ($line === null || $line->unit_price === null) {
                     $revenueMissing = 'no_price';
                 } else {
-                    $price = (string) $line->unit_price;
+                    $price = bcmul((string) $line->unit_price, $orderRate, 6);
+                    $revenue['source_unit_price'] = $revenue['order_currency'] === null ? null : bcadd((string) $line->unit_price, '0', 4);
                     // The discount of the order is spread over its lines in proportion to their value.
                     $net = $gross !== null && bccomp($gross, '0', 3) > 0 ? bcmul($price, bcsub('1', bcdiv($discount, $gross, 8), 8), 6) : $price;
                     $revenue['unit_price'] = bcadd($price, '0', 4);
@@ -296,10 +364,15 @@ final class ProductionFinance
                     $revenue['delivered_value'] = $lots->isEmpty() ? null : bcmul((string) $delivered, $net, 3);
                 }
 
-                $sum = fn (Collection $rows) => $rows->where('currency_code', $currency)
-                    ->reduce(fn (string $total, $invoice) => $invoice->kind === 'credit_note' ? bcsub($total, (string) $invoice->amount, 3) : bcadd($total, (string) $invoice->amount, 3), '0');
+                // Each invoice at the rate of the day it was issued; one that does not convert is left out and said.
+                $inCurrency = fn ($invoice) => $rates->convert((string) $invoice->amount, $invoice->currency_code, $invoice->issued_on, 3);
+                $sum = fn (Collection $rows) => $rows->reduce(function (string $total, $invoice) use ($inCurrency) {
+                    $amount = $inCurrency($invoice);
+
+                    return $amount === null ? $total : ($invoice->kind === 'credit_note' ? bcsub($total, $amount, 3) : bcadd($total, $amount, 3));
+                }, '0');
                 $all = $invoices[$customerOrder->id] ?? collect();
-                if ($all->contains(fn ($invoice) => $invoice->currency_code !== $currency)) {
+                if ($all->contains(fn ($invoice) => $inCurrency($invoice) === null)) {
                     $warnings[] = 'invoice_currency';
                 }
                 $own = $all->where('production_order_id', $id);
@@ -330,11 +403,11 @@ final class ProductionFinance
             }
 
             $result[$id] = [
-                'currency' => $currency,
+                'currency' => $rates->currency,
                 'materials' => $materialRows,
                 'material_cost' => ['known' => $known, 'estimated' => $estimated, 'total' => $materialTotal, 'complete' => $materialComplete, 'unknown_lines' => $unknownLines],
                 'planned_material_cost' => $hasPlan ? $plannedCost : null,
-                'expenses' => ['total' => $expenseTotal, 'by_category' => $byCategory, 'excluded' => $excluded],
+                'expenses' => ['total' => $expenseTotal, 'by_category' => $byCategory, 'excluded' => $excluded, 'converted' => $converted],
                 'total_cost' => $totalCost, 'cost_complete' => $costComplete,
                 'produced' => ['quantity' => $quantity, 'delivered' => $delivered, 'source' => $lots->isNotEmpty() ? 'lots' : ($quantity === null ? null : 'order')],
                 // What one piece cost, when every cost is known and something was made.

@@ -152,6 +152,7 @@ export class ReceivedLotDialog {
         @if (material(); as m) {
           <dw-page-header [title]="m.reference" [subtitle]="m.name !== m.reference ? m.name : ''" back="/production/catalog" [backLabel]="t('production.materials.title')">
             <dw-status dwTitleBadge kind="member" [value]="m.is_active ? 'active' : 'suspended'" [label]="t(m.is_active ? 'common.active' : 'common.inactive')" />
+            @if (m.supplied_by_client) { <span dwTitleBadge class="client-chip"><dw-icon>handshake</dw-icon>{{ t('production.materials.suppliedByClient') }}</span> }
             @if (canManage) {
               <button pButton severity="secondary" outlined type="button" (click)="edit(m)"><dw-icon>edit</dw-icon>{{ t('common.edit') }}</button>
               <button pButton type="button" (click)="receive(m, null)"><dw-icon>add</dw-icon>{{ t('production.received.new') }}</button>
@@ -164,7 +165,12 @@ export class ReceivedLotDialog {
             <dw-kpi [label]="t('production.material.consumed')" [value]="(m.summary?.consumed | dwNumber: 1) + ' ' + m.unit" [hint]="t('production.material.inOrders', { count: m.summary?.orders ?? 0 })" />
             <dw-kpi [label]="t('production.material.unallocated')" [value]="(m.summary?.unallocated | dwNumber: 1) + ' ' + m.unit" [hint]="t('production.material.unallocatedHint')"
               [tone]="+(m.summary?.unallocated ?? 0) > 0 ? 'warning' : 'neutral'" />
-            @if (money) {
+            @if (money && m.supplied_by_client) {
+              <dw-kpi [label]="t('production.material.costToCompany')" [value]="'0' | dwMoney: currency" [hint]="t('production.materials.suppliedByClientHint')" />
+            } @else if (money && !m.average_unit_cost && m.reference_unit_cost) {
+              <dw-kpi [label]="t('production.material.referencePrice', { unit: m.unit })" [value]="'≈ ' + (m.reference_unit_cost | dwMoney: currency : true)"
+                [hint]="t('production.material.referenceHint', { date: (m.reference_price_on | dwDate), source: t('production.material.sources.' + (m.reference_price_source ?? 'import')) })" />
+            } @else if (money) {
               <dw-kpi [label]="t('production.material.averagePrice', { unit: m.unit })" [value]="m.average_unit_cost ? (m.average_unit_cost | dwMoney: currency : true) : t('production.unknown')"
                 [hint]="(m.summary?.unpriced_lots ?? 0) > 0 ? t('production.material.unpriced', { count: m.summary?.unpriced_lots }) : t('production.material.purchased', { amount: (m.summary?.purchase_value | dwMoney: currency) })"
                 [tone]="(m.summary?.unpriced_lots ?? 0) > 0 ? 'warning' : 'neutral'" />
@@ -190,6 +196,12 @@ export class ReceivedLotDialog {
                       <div><dt>{{ t('production.material.category') }}</dt><dd>{{ m.category ?? '—' }}</dd></div>
                       <div><dt>{{ t('production.materials.kind') }}</dt><dd>@if (m.kind) { <span class="kind"><dw-icon>{{ kindIcon[m.kind] }}</dw-icon>{{ t('production.materials.kinds.' + m.kind) }}</span> } @else { — }</dd></div>
                       <div><dt>{{ t('production.materials.unit') }}</dt><dd>{{ m.unit | dwCode: 'unit' }}@if (m.unit_weight_kg) { <div class="dw-faint">{{ t('production.materials.unitWeightIs', { kg: (+m.unit_weight_kg | dwNumber: 6) }) }}</div> }</dd></div>
+                      <div><dt>{{ t('production.materials.supply') }}</dt><dd>{{ t(m.supplied_by_client ? 'production.materials.suppliedByClient' : 'production.materials.bought') }}
+                        @if (money && !m.supplied_by_client && m.reference_price) {
+                          <div>{{ t('production.material.referencePrice', { unit: m.unit }) }} : <strong>{{ m.reference_price | dwMoney: m.reference_price_currency : true }}</strong>
+                            @if (m.reference_price_currency !== currency && m.reference_unit_cost) { <span class="dw-faint">≈ {{ m.reference_unit_cost | dwMoney: currency : true }}</span> }</div>
+                          <div class="dw-faint">{{ t('production.material.referenceHint', { date: (m.reference_price_on | dwDate), source: t('production.material.sources.' + (m.reference_price_source ?? 'import')) }) }}</div>
+                        }</dd></div>
                       <div><dt>{{ t('production.material.defaultSupplier') }}</dt><dd>@if (m.supplier) { <a [routerLink]="['/production/suppliers', m.supplier.ulid]">{{ m.supplier.name }}</a> } @else { — }<div class="dw-faint">{{ t('production.material.defaultSupplierHint') }}</div></dd></div>
                       <div><dt>{{ t('lots.composition') }}</dt><dd>@for (line of m.composition; track line.material) { <span class="chip">{{ line.material | dwCode: 'material' }} {{ +line.pct }} %</span> } @empty { — }</dd></div>
                       <div><dt>{{ t('lots.color') }}</dt><dd>@if (m.color_family) { <dw-color [code]="m.color_family" /> }@if (m.color_family && m.color_label) { · }{{ m.color_label ?? (m.color_family ? '' : '—') }}</dd></div>
@@ -315,6 +327,8 @@ export class ReceivedLotDialog {
     .num { text-align: end; white-space: nowrap; } .act { text-align: end; }
     .over { color: var(--dw-danger); font-weight: 600; } .under { color: var(--dw-success); }
     .warn { font-size: 15px; vertical-align: -3px; margin-inline-start: 4px; }
+    .client-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border-radius: 999px; background: var(--dw-primary-soft); color: var(--dw-primary-strong); font-size: 12.5px; font-weight: 600; }
+    .client-chip dw-icon { font-size: 16px; }
     .chip { display: inline-block; margin-inline-end: 4px; padding: 1px 8px; border-radius: 999px; background: var(--dw-surface-2); font-size: 12px; }
   `,
 })

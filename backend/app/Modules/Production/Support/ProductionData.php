@@ -112,7 +112,10 @@ final class ProductionData
     {
         $rows = $this->batches()->where('b.raw_material_id', $material->id)->orderByDesc('b.received_on')->orderByDesc('b.id')->get();
         $consumed = $this->finance->consumedPerLot($rows->pluck('id')->all());
-        $average = ProductionFinance::averageUnitCost($rows, $this->finance->currency());
+        $rates = $this->finance->rates();
+        $average = ProductionFinance::averageUnitCost($rows, $rates);
+        $reference = ProductionFinance::referenceUnitCost((object) $material->getAttributes(), $rates);
+        $money = $this->money();
         $waste = $this->cutting->applied((int) $material->id, $this->isFabric($material));
         $data = [
             'ulid' => $material->ulid, 'reference' => $material->reference, 'name' => $material->name, 'category' => $material->getAttribute('category'),
@@ -128,7 +131,16 @@ final class ProductionData
             'waste_types_inherited' => $waste['inherited'],
             'notes' => $material->notes, 'is_active' => $material->is_active,
             'batches' => $rows->map(fn ($batch) => $this->batch($batch, $consumed)),
-            'average_unit_cost' => $this->money() && $average !== null ? bcadd($average, '0', 4) : null,
+            'average_unit_cost' => $money && $average !== null ? bcadd($average, '0', 4) : null,
+            // Sent by the client (work "à façon"): it costs the company nothing.
+            'supplied_by_client' => (bool) $material->getAttribute('supplied_by_client'),
+            // What the company last paid for it (an ERP's purchase, or typed): the estimate when no received lot is priced.
+            'reference_price' => $money && $material->getAttribute('reference_price') !== null ? bcadd((string) $material->getAttribute('reference_price'), '0', 4) : null,
+            'reference_price_currency' => $money ? $material->getAttribute('reference_price_currency') : null,
+            'reference_price_on' => $money ? $material->getAttribute('reference_price_on')?->toDateString() : null,
+            'reference_price_source' => $money ? $material->getAttribute('reference_price_source') : null,
+            // In the company's currency.
+            'reference_unit_cost' => $money && $reference !== null ? bcadd($reference, '0', 4) : null,
         ];
         if (! $detailed) {
             return $data;
@@ -151,11 +163,12 @@ final class ProductionData
                 'received' => $rows->contains(fn ($batch) => $batch->quantity !== null) ? (string) $rows->reduce(fn (string $sum, $batch) => bcadd($sum, (string) ($batch->quantity ?? '0'), 3), '0') : null,
                 'consumed' => (string) $totals->consumed, 'unallocated' => (string) $totals->unallocated, 'orders' => (int) $totals->orders,
                 'waste_lots' => (int) $waste->lots, 'waste_kg' => (string) $waste->kg,
-                'purchase_value' => $this->money() ? (string) $rows->reduce(fn (string $sum, $batch) => bcadd($sum, ProductionFinance::lotPurchaseValue($batch) ?? '0', 3), '0') : null,
-                'unpriced_lots' => $this->money() ? $rows->filter(fn ($batch) => ProductionFinance::lotUnitCost($batch) === null)->count() : null,
+                // In the company's currency, each lot at the rate of the day it was received.
+                'purchase_value' => $money ? (string) $rows->reduce(fn (string $sum, $batch) => bcadd($sum, ProductionFinance::lotPurchaseValueIn($batch, $rates) ?? '0', 3), '0') : null,
+                'unpriced_lots' => $money ? $rows->filter(fn ($batch) => ProductionFinance::lotUnitCostIn($batch, $rates) === null)->count() : null,
             ],
-            'consumptions' => $history->map(function ($row) use ($byId) {
-                $unit = $row->batch_id === null || ! isset($byId[$row->batch_id]) ? null : ProductionFinance::lotUnitCost($byId[$row->batch_id]);
+            'consumptions' => $history->map(function ($row) use ($byId, $rates) {
+                $unit = $row->batch_id === null || ! isset($byId[$row->batch_id]) ? null : ProductionFinance::lotUnitCostIn($byId[$row->batch_id], $rates);
 
                 return ['of' => $row->of, 'order_number' => $row->order_number, 'status' => $row->status, 'article' => $row->article, 'batch' => $row->batch, 'batch_number' => $row->batch_number,
                     'quantity' => (string) $row->quantity, 'date' => $row->consumed_on ?? $row->started_on,
@@ -300,12 +313,12 @@ final class ProductionData
 
         $money = $this->money();
         $figures = $this->finance->forOrders([(object) $of->getAttributes()])[$of->id];
-        $moneyKeys = ['average_unit_cost', 'planned_cost', 'cost_known', 'cost_estimated', 'cost'];
+        $moneyKeys = ['average_unit_cost', 'reference_unit_cost', 'planned_cost', 'cost_known', 'cost_estimated', 'cost'];
         // Planned against consumed, material by material, each consumption with the received lot and the supplier it comes from.
         $materials = array_map(function (array $row) use ($money, $moneyKeys) {
             if (! $money) {
                 $row = array_replace($row, array_fill_keys($moneyKeys, null));
-                $row['lines'] = array_map(fn (array $line) => array_replace($line, ['unit_cost' => null, 'cost' => null, 'basis' => null, 'reason' => null]), $row['lines']);
+                $row['lines'] = array_map(fn (array $line) => array_replace($line, ['unit_cost' => null, 'cost' => null, 'basis' => null, 'reason' => null, 'source_unit_cost' => null, 'source_currency' => null]), $row['lines']);
             }
 
             return $row;

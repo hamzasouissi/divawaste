@@ -36,12 +36,14 @@ try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { 
 if ($Config -eq '') { $Config = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) 'config.json' }
 Set-StrictMode -Version 1.0
 $Invariant = [Globalization.CultureInfo]::InvariantCulture
-$Targets = @('suppliers', 'clients', 'materials', 'articles', 'orders', 'manufacturing_orders', 'of_sizes', 'spreads', 'produced_lots', 'received_lots', 'consumptions', 'expenses', 'waste_lots')
+$Targets = @('exchange_rates', 'suppliers', 'clients', 'materials', 'articles', 'orders', 'manufacturing_orders', 'of_sizes', 'spreads', 'produced_lots', 'received_lots', 'consumptions', 'expenses', 'waste_lots')
 # DivaWaste's fields for each target, in the order of the file sent (docs: GET /api/v1/production/imports/targets).
 $Fields = @{
+    exchange_rates       = @('currency', 'rate', 'quote_currency', 'valid_from')
     suppliers            = @('code', 'name', 'email', 'phone')
     clients              = @('code', 'name', 'email', 'phone')
-    materials            = @('reference', 'name', 'category', 'nature', 'unit', 'supplier', 'waste_type', 'width_cm', 'grammage_gsm', 'grammage_estimated')
+    materials            = @('reference', 'name', 'category', 'nature', 'unit', 'supplier', 'waste_type', 'width_cm', 'grammage_gsm', 'grammage_estimated',
+                             'supplied_by_client', 'reference_price', 'reference_price_currency', 'reference_price_on', 'reference_price_source')
     articles             = @('reference', 'name', 'family', 'client', 'material', 'quantity_per_piece')
     orders               = @('order_number', 'client', 'article', 'quantity', 'unit_price', 'ordered_on', 'currency')
     manufacturing_orders = @('order_number', 'article', 'quantity_planned', 'client', 'started_on', 'finished_on', 'status', 'customer_order')
@@ -55,6 +57,7 @@ $Fields = @{
 }
 # What makes a line the same line from one run to the next.
 $Keys = @{
+    exchange_rates = @('currency', 'quote_currency', 'valid_from')
     suppliers = @('code'); clients = @('code'); materials = @('reference'); articles = @('reference', 'material')
     orders = @('order_number'); manufacturing_orders = @('order_number'); received_lots = @('material', 'batch_number'); consumptions = @('manufacturing_order', 'material'); waste_lots = @('external_reference')
     of_sizes = @('manufacturing_order', 'size'); spreads = @('external_reference'); produced_lots = @('lot_number'); expenses = @('manufacturing_order', 'reference')
@@ -358,6 +361,28 @@ function Read-Erp {
         $code = $Settings.currencies.([string]$r.IDDevise); if ($code) { $currencies[[string]$r.IDTauxChange] = $code }
     }
 
+    # Exchange rates (money: only when prices are sent). The ERP keeps one rate per currency against the one whose rate is 1
+    # (1 EUR = 3.358 DT): sent as such, from the day it was last changed; a new rate of the ERP is a new line, the old ones stay.
+    if ($Settings.send_prices) {
+        $rateRows = @((Invoke-Query 'SELECT IDTauxChange, IDDevise, TauxChange, SaisiLe, ModifieLe FROM TauxChange').Rows)
+        $unit = @($rateRows | Where-Object { $_.TauxChange -isnot [DBNull] -and [double]$_.TauxChange -eq 1 })
+        $quote = ''; if ($unit.Count -gt 0) { $quote = [string]$Settings.currencies.([string]$unit[0].IDDevise) }
+        foreach ($r in $rateRows) {
+            $code = [string]$Settings.currencies.([string]$r.IDDevise)
+            if ($quote -eq '' -or $code -eq '' -or $code -eq $quote -or $r.TauxChange -is [DBNull] -or [double]$r.TauxChange -le 0) { continue }
+            $on = $r.ModifieLe; if ($on -isnot [DateTime] -or $on.Year -lt 1990) { $on = $r.SaisiLe }
+            [void]$rows.exchange_rates.Add([ordered]@{ currency = $code; rate = (Text $r.TauxChange); quote_currency = $quote; valid_from = (Day $on) })
+        }
+    }
+
+    # What the company buys itself: a material with a purchase invoice, a purchase order or a supplier's price. The others
+    # come from the client (work "à façon": its fabric and trims, received as imports) and cost the company nothing.
+    $bought = @{}
+    foreach ($sql in @('SELECT DISTINCT IDMP FROM LigneAchat WHERE Prix > 0', 'SELECT DISTINCT IDMP FROM LigneCmdAchat WHERE Prix > 0', 'SELECT DISTINCT IDMP FROM FournisseurMP WHERE DernierPrix > 0')) {
+        foreach ($r in (Invoke-Query $sql).Rows) { $bought[[string]$r.IDMP] = $true }
+    }
+    $clientSupplied = { param($mpId) [string]$Settings.client_supplied -ne 'none' -and -not $bought.ContainsKey([string]$mpId) }
+
     # Selling prices. The ERP has no order per OF and invoices articles, not OFs: an OF with a price becomes a client order of
     # its own (CMD-<OF>), its client, its article, its pieces, at the price the article was invoiced at when the OF was made
     # (the last invoice up to its last shipment, else its end, else its start; none before: the first after), else at the
@@ -411,10 +436,13 @@ function Read-Erp {
     $orders = @{}
     foreach ($r in (Invoke-Query 'SELECT c.numCMdAchat, s.Code AS supplier FROM CmdAchat c LEFT JOIN Fournisseur s ON s.IDFournisseur = c.IDFournisseur').Rows) { $orders[(Text $r.numCMdAchat)] = (Text $r.supplier) }
     $orderPrices = @{}
+    $orderLatest = @{}     # IDMP -> the price of its latest purchase order
     $invoicePrices = @{}   # IDMP -> invoiced prices, oldest first
     if ($Settings.send_prices) {
-        foreach ($r in (Invoke-Query 'SELECT c.numCMdAchat, l.IDMP, l.Prix, c.IDTauxChange FROM LigneCmdAchat l JOIN CmdAchat c ON c.IDCmd_Achat = l.IDCmd_Achat WHERE l.Prix > 0').Rows) {
+        foreach ($r in (Invoke-Query 'SELECT c.numCMdAchat, l.IDMP, l.Prix, c.IDTauxChange, c.DATE FROM LigneCmdAchat l JOIN CmdAchat c ON c.IDCmd_Achat = l.IDCmd_Achat WHERE l.Prix > 0').Rows) {
             $orderPrices["$(Text $r.numCMdAchat)|$($r.IDMP)"] = @{ price = [double]$r.Prix; rate = [string]$r.IDTauxChange }
+            $last = $orderLatest[[string]$r.IDMP]
+            if ($null -eq $last -or ($r.DATE -is [DateTime] -and ($last.on -isnot [DateTime] -or $r.DATE -ge $last.on))) { $orderLatest[[string]$r.IDMP] = @{ price = [double]$r.Prix; rate = [string]$r.IDTauxChange; on = $r.DATE } }
         }
         foreach ($r in (Invoke-Query 'SELECT l.IDMP, l.Prix, a.DATE, a.IDTauxChange FROM LigneAchat l JOIN Achat a ON a.IDAchat = l.IDAchat WHERE l.Prix > 0 AND l.IDMP > 0 ORDER BY a.DATE').Rows) {
             $id = [string]$r.IDMP
@@ -427,9 +455,10 @@ function Read-Erp {
     if ($Settings.send_prices) {
         $supplierRates = @{}
         foreach ($r in (Invoke-Query 'SELECT IDFournisseur, Code, IDDevise FROM Fournisseur').Rows) { $supplierRates[[string]$r.IDFournisseur] = @{ code = (Text $r.Code); devise = [string]$r.IDDevise } }
-        foreach ($r in (Invoke-Query 'SELECT IDMP, IDFournisseur, DernierPrix FROM FournisseurMP WHERE DernierPrix > 0').Rows) {
+        foreach ($r in (Invoke-Query 'SELECT IDMP, IDFournisseur, DernierPrix, SaisiLe, ModifieLe FROM FournisseurMP WHERE DernierPrix > 0').Rows) {
             $sup = $supplierRates[[string]$r.IDFournisseur]; if ($null -eq $sup) { continue }
-            $supplierPrices["$($sup.code)|$($r.IDMP)"] = @{ price = [double]$r.DernierPrix; devise = $sup.devise }
+            $on = $r.ModifieLe; if ($on -isnot [DateTime] -or $on.Year -lt 1990) { $on = $r.SaisiLe }
+            $supplierPrices["$($sup.code)|$($r.IDMP)"] = @{ price = [double]$r.DernierPrix; devise = $sup.devise; on = $on }
             if (-not $supplierPrices.ContainsKey("*|$($r.IDMP)")) { $supplierPrices["*|$($r.IDMP)"] = $supplierPrices["$($sup.code)|$($r.IDMP)"] }
         }
     }
@@ -466,7 +495,7 @@ function Read-Erp {
         $batch = Text $m.NumLot; if ($batch -eq '') { $batch = 'LOT-' + $m.IDMP_Lot }
         $supplier = Text $m.supplier; if ($supplier -eq '' -and $orders.ContainsKey((Text $m.NumLot))) { $supplier = $orders[(Text $m.NumLot)] }
         $price = ''; $currency = ''
-        $p = $null; if ($Settings.send_prices) { $p = & $priceOf (Text $m.NumLot) $m.IDMP $entry.first $supplier }
+        $p = $null; if ($Settings.send_prices -and -not (& $clientSupplied $m.IDMP)) { $p = & $priceOf (Text $m.NumLot) $m.IDMP $entry.first $supplier }
         if ($null -ne $p) {
             $price = Text $p.price
             if ($p.ContainsKey('currency') -and $p.currency) { $currency = $p.currency }
@@ -600,9 +629,25 @@ function Read-Erp {
         elseif ($fabric -and (Unit (Text $r.Unite) $family) -eq 'm') {
             $grammage = Text $(if ($typical.ContainsKey([string]$r.IDMPSFamille)) { $typical[[string]$r.IDMPSFamille] } else { $typicalDefault }); $estimated = 'oui'
         }
+        # Supplied by the client, or bought: then at what it was last paid (its last purchase invoice, else its last purchase
+        # order, else its supplier's last price), in the currency of that document.
+        $client = ''; if ([string]$Settings.client_supplied -ne 'none') { $client = $(if (& $clientSupplied $id) { 'oui' } else { 'non' }) }
+        $refPrice = ''; $refCurrency = ''; $refOn = ''; $refSource = ''
+        if ($Settings.send_prices -and $bought.ContainsKey($id)) {
+            $p = $null
+            if ($invoicePrices.ContainsKey($id)) { $p = $invoicePrices[$id][$invoicePrices[$id].Count - 1]; $refSource = 'invoice' }
+            elseif ($orderLatest.ContainsKey($id)) { $p = $orderLatest[$id]; $refSource = 'order' }
+            elseif ($supplierPrices.ContainsKey("*|$id")) { $s = $supplierPrices["*|$id"]; $p = @{ price = $s.price; currency = [string]$Settings.currencies.($s.devise); on = $s.on }; $refSource = 'supplier' }
+            if ($null -ne $p) {
+                $refCurrency = [string]$Settings.default_currency
+                if ($p.ContainsKey('currency') -and $p.currency) { $refCurrency = $p.currency } elseif ($p.ContainsKey('rate') -and $currencies.ContainsKey($p.rate)) { $refCurrency = $currencies[$p.rate] }
+                if ($refCurrency -ne '') { $refPrice = ([math]::Round([double]$p.price, 6)).ToString($Invariant); $refOn = Day $p.on } else { $refSource = '' }
+            } else { $refSource = '' }
+        }
         [void]$rows.materials.Add([ordered]@{ reference = (Reference 'materials' $id (Text $r.CodeMP) 'MP-'); name = $name; category = (Text $r.Famille); nature = $nature
             unit = (Unit (Text $r.Unite) $family); supplier = (Text $r.supplier); waste_type = $wasteType; width_cm = $width
-            grammage_gsm = $grammage; grammage_estimated = $estimated })
+            grammage_gsm = $grammage; grammage_estimated = $estimated; supplied_by_client = $client
+            reference_price = $refPrice; reference_price_currency = $refCurrency; reference_price_on = $refOn; reference_price_source = $refSource })
     }
     return $rows
 }
@@ -657,7 +702,10 @@ function Send-File([string]$Target, [string]$Path, [bool]$Check) {
 $started = Get-Date
 $selected = $Targets
 if ($Only) { $selected = @($Targets | Where-Object { ($Only -join ',').Split(',') -contains $_ }) }
-if (-not $Settings.send_prices) { $Fields.received_lots = @('material', 'batch_number', 'supplier', 'received_on', 'batch_quantity', 'external_reference') }
+if (-not $Settings.send_prices) {
+    $Fields.received_lots = @('material', 'batch_number', 'supplier', 'received_on', 'batch_quantity', 'external_reference')
+    $Fields.materials = @($Fields.materials | Where-Object { $_ -notlike 'reference_price*' })
+}
 $mode = 'send'; if ($Export) { $mode = 'export' } elseif ($DryRun) { $mode = 'check' }
 Write-Log "Run ($mode) of $($selected -join ', ') from $($h.server):$($h.port)/$($h.database), since $($Settings.since)"
 

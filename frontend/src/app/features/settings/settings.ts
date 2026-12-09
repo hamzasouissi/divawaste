@@ -60,6 +60,7 @@ const GROUPS: { label: string; cards: SettingsCard[] }[] = [
     cards: [
       { path: '/production/import', icon: 'sync_alt', key: 'erp', permissions: ['production.manage'], module: 'production' },
       { path: '/settings/api-keys', icon: 'key', key: 'apiKeys', permissions: ['company.update'], audience: 'industrial' },
+      { path: '/settings/exchange-rates', icon: 'currency_exchange', key: 'exchangeRates', permissions: ['company.update', 'production.finance.view'], audience: 'industrial' },
     ],
   },
 ];

@@ -581,8 +581,9 @@ export class ExpenseDialog {
                           <td class="num var-col">@if (m.variance === null) { <span class="dw-faint">—</span> } @else {
                             <span class="delta" [class.over]="+m.variance > 0" [class.under]="+m.variance < 0">{{ m.variance | dwQty: m.unit : true }}</span>
                             @if (m.variance_pct !== null) { <div class="sub" [class.over]="m.variance_pct > 0" [class.under]="m.variance_pct < 0">{{ m.variance_pct > 0 ? '+' : '' }}{{ m.variance_pct | dwNumber: 1 }} %</div> } }</td>
-                          @if (o.finance; as f) { <td class="num money-col">@if (m.lines.length === 0) { <span class="dw-faint">—</span> } @else if (m.cost === null) { <span class="tag missing" [title]="t('production.finance.materialUnknownHint')">{{ t('production.unknown') }}</span> } @else { {{ m.cost | dwMoney: f.currency }}
-                            @if (+(m.cost_estimated ?? 0) > 0) { <div class="sub"><span class="tag est" [title]="t('production.consumed.averageHint')">{{ t('production.estimated') }}</span></div> } }</td> }
+                          @if (o.finance; as f) { <td class="num money-col">@if (m.lines.length === 0) { <span class="dw-faint">—</span> } @else if (m.supplied_by_client) { {{ 0 | dwMoney: f.currency }}
+                            <div class="sub"><span class="tag client" [title]="t('production.materials.suppliedByClientHint')">{{ t('production.consumed.client') }}</span></div> } @else if (m.cost === null) { <span class="tag missing" [title]="t('production.finance.materialUnknownHint')">{{ t('production.unknown') }}</span> } @else { {{ m.cost | dwMoney: f.currency }}
+                            @if (+(m.cost_estimated ?? 0) > 0) { <div class="sub"><span class="tag est" [title]="t(m.average_unit_cost ? 'production.consumed.averageHint' : 'production.consumed.referenceHint')">{{ t('production.estimated') }}</span></div> } }</td> }
                           <td class="chev">@if (m.lines.length > 0) { <button type="button" class="fold" [attr.aria-expanded]="open" [attr.aria-label]="t('production.consumed.lots')" (click)="$event.stopPropagation(); toggle(m.material)"><dw-icon>{{ open ? 'expand_less' : 'expand_more' }}</dw-icon></button> }</td>
                         </tr>
                         @if (open) {
@@ -600,10 +601,13 @@ export class ExpenseDialog {
                                       <td>{{ line.consumed_on | dwDate }}</td>
                                       <td class="num">{{ line.quantity | dwQty: m.unit }}</td>
                                       @if (o.finance; as f) {
-                                        <td class="num">{{ line.unit_cost === null ? '—' : (line.unit_cost | dwMoney: f.currency) }}</td>
+                                        <td class="num">{{ line.unit_cost === null ? '—' : (line.unit_cost | dwMoney: f.currency) }}
+                                          @if (line.source_unit_cost && line.source_currency) { <div class="sub">{{ line.source_unit_cost | dwMoney: line.source_currency : true }}</div> }</td>
                                         <td class="num">
                                           @if (line.basis === 'unknown') { <span class="tag missing" [title]="t('production.costReason.' + (line.reason ?? 'no_price'))">{{ t('production.unknown') }}</span> }
-                                          @else { {{ line.cost | dwMoney: f.currency }} @if (line.basis === 'average') { <span class="tag est" [title]="t('production.consumed.averageHint')">{{ t('production.estimated') }}</span> } }
+                                          @else { {{ line.cost | dwMoney: f.currency }}
+                                            @if (line.basis === 'average' || line.basis === 'reference') { <span class="tag est" [title]="t(line.basis === 'average' ? 'production.consumed.averageHint' : 'production.consumed.referenceHint')">{{ t('production.estimated') }}</span> }
+                                            @if (line.basis === 'client') { <span class="tag client" [title]="t('production.materials.suppliedByClientHint')">{{ t('production.consumed.client') }}</span> } }
                                         </td>
                                       }
                                     </tr>
@@ -676,7 +680,9 @@ export class ExpenseDialog {
                         <div class="missing"><dt>{{ t('production.finance.materialUnknown', { count: f.material_cost.unknown_lines }) }}<small>{{ t('production.finance.materialUnknownHint') }}</small></dt><dd>{{ t('production.unknown') }}</dd></div>
                       }
                       <div><dt>{{ t('production.expenses.title') }}
-                        @if (canManageMoney) { <button pButton text size="small" type="button" class="inline" (click)="expense(o, null)"><dw-icon>add</dw-icon>{{ t('common.add') }}</button> }</dt>
+                        @if (canManageMoney) { <button pButton text size="small" type="button" class="inline" (click)="expense(o, null)"><dw-icon>add</dw-icon>{{ t('common.add') }}</button> }
+                        @if ((f.expenses.converted ?? 0) > 0) { <small>{{ t('production.finance.expensesConverted', { count: f.expenses.converted, currency: f.currency }) }}</small> }
+                        @if (f.expenses.excluded > 0) { <small class="warn">{{ t('production.finance.expensesExcluded', { count: f.expenses.excluded }) }}</small> }</dt>
                         <dd>{{ f.expenses.total | dwMoney: f.currency }}</dd></div>
                       @for (item of o.expenses ?? []; track item.ulid) {
                         <div class="sub"><dt>{{ t('production.expenseCategory.' + item.category) }} — {{ item.description }}
@@ -695,7 +701,8 @@ export class ExpenseDialog {
                     <h3 class="dw-h3">{{ t('production.finance.revenue') }}</h3>
                     <dl class="ledger">
                       <div><dt>{{ t('production.finance.unitPrice') }}<small>@if (f.revenue.order) { {{ t('production.finance.fromOrder') }} <a class="dw-mono" [routerLink]="['/production/orders', f.revenue.order.ulid]">{{ f.revenue.order.order_number }}</a> }
-                        @if (f.revenue.net_unit_price && f.revenue.net_unit_price !== f.revenue.unit_price) { · {{ t('production.finance.afterDiscount', { amount: (f.revenue.net_unit_price | dwMoney: f.currency) }) }} }</small></dt>
+                        @if (f.revenue.net_unit_price && f.revenue.net_unit_price !== f.revenue.unit_price) { · {{ t('production.finance.afterDiscount', { amount: (f.revenue.net_unit_price | dwMoney: f.currency) }) }} }
+                        @if (f.revenue.order_currency && f.revenue.source_unit_price) { · {{ t('production.finance.convertedPrice', { price: (f.revenue.source_unit_price | dwMoney: f.revenue.order_currency), rate: +(f.revenue.exchange_rate ?? 0) }) }} }</small></dt>
                         <dd>{{ f.revenue.unit_price === null ? t('production.unknown') : (f.revenue.unit_price | dwMoney: f.currency) }}</dd></div>
                       <div><dt>{{ t('production.finance.plannedValue') }}<small>{{ t('production.finance.plannedValueHint') }}</small></dt><dd>{{ f.revenue.planned_value | dwMoney: f.currency }}</dd></div>
                       <div><dt>{{ t('production.finance.producedValue') }}<small>{{ t('production.finance.producedValueHint') }}</small></dt><dd>{{ f.revenue.produced_value | dwMoney: f.currency }}</dd></div>
@@ -796,6 +803,7 @@ export class ExpenseDialog {
     .over { color: var(--dw-danger); } .under { color: var(--dw-success); } tr.off td { color: var(--dw-ink-3); text-decoration: line-through; } tr.off td:last-child, tr.off td:nth-last-child(2) { text-decoration: none; }
     .tag { display: inline-block; padding: 0 7px; border-radius: 999px; font-size: 11.5px; line-height: 18px; white-space: nowrap; }
     .tag.unknown { background: var(--dw-neutral-soft, var(--dw-surface-2)); color: var(--dw-ink-2); } .tag.est { background: var(--dw-warning-soft, var(--dw-surface-2)); color: var(--dw-warning); }
+    .tag.client { background: var(--dw-primary-soft); color: var(--dw-primary-strong); }
     .tag.missing { background: var(--dw-danger-soft, var(--dw-surface-2)); color: var(--dw-danger); }
     .note { display: flex; align-items: center; gap: 6px; margin: var(--dw-2) var(--dw-4) 0; font-size: 12.5px; } .warn { color: var(--dw-warning); } .note dw-icon, p.warn dw-icon { font-size: 16px; }
     .money { display: grid; gap: var(--dw-5); grid-template-columns: repeat(2, minmax(0, 1fr)); padding: var(--dw-4); }

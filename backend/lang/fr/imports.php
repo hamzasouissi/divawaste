@@ -6,7 +6,7 @@ return [
         'clients' => 'Clients', 'suppliers' => 'Fournisseurs', 'materials' => 'Matières premières', 'articles' => 'Articles',
         'orders' => 'Commandes', 'manufacturing_orders' => 'Ordres de fabrication', 'of_sizes' => 'Tailles des OF', 'spreads' => 'Matelas (coupe)',
         'received_lots' => 'Lots reçus (matières)', 'consumptions' => 'Matières consommées par OF', 'produced_lots' => 'Lots fabriqués',
-        'expenses' => 'Dépenses de production', 'invoices' => 'Factures clients', 'waste_lots' => 'Lots de déchets',
+        'expenses' => 'Dépenses de production', 'invoices' => 'Factures clients', 'waste_lots' => 'Lots de déchets', 'exchange_rates' => 'Taux de change',
     ],
     'fields' => [
         'clients' => ['code' => 'Code', 'name' => 'Nom', 'country_code' => 'Pays (code)', 'contact_name' => 'Contact', 'email' => 'Email', 'phone' => 'Téléphone'],
@@ -14,6 +14,7 @@ return [
         'materials' => [
             'reference' => 'Référence', 'name' => 'Désignation', 'category' => 'Catégorie', 'supplier' => 'Fournisseur par défaut', 'unit' => 'Unité (m, kg, pièce)', 'color_label' => 'Couleur', 'waste_type' => 'Type de déchet produit',
             'grammage_gsm' => 'Grammage (g/m²)', 'grammage_estimated' => 'Grammage estimé (oui / non)', 'width_cm' => 'Laize (cm)', 'nature' => 'Nature (tissu, fil, fourniture, emballage, chimique, autre)', 'unit_weight_kg' => 'Poids d\'une pièce (kg)', 'batch_number' => 'N° de lot reçu', 'received_on' => 'Date de réception', 'batch_quantity' => 'Quantité reçue',
+            'supplied_by_client' => 'Fournie par le client (oui / non)', 'reference_price' => 'Prix de référence (dernier achat)', 'reference_price_currency' => 'Devise du prix de référence', 'reference_price_on' => 'Date du prix de référence', 'reference_price_source' => 'Origine du prix (invoice, order, supplier)',
         ],
         'articles' => [
             'reference' => 'Référence', 'name' => 'Désignation', 'family' => 'Famille', 'client' => 'Client', 'material' => 'Matière première',
@@ -56,6 +57,9 @@ return [
             'number' => 'N° de facture', 'customer_order' => 'N° de commande', 'amount' => 'Montant HT', 'kind' => 'Type (facture, avoir)', 'issued_on' => 'Date',
             'manufacturing_order' => 'N° d\'OF', 'currency' => 'Devise',
         ],
+        'exchange_rates' => [
+            'currency' => 'Devise', 'rate' => 'Taux (1 unité de la devise vaut…)', 'quote_currency' => 'En devise (celle de l\'entreprise par défaut)', 'valid_from' => 'Valable à partir du',
+        ],
         'waste_lots' => [
             'site' => 'Site', 'zone' => 'Zone', 'waste_type' => 'Type de déchet', 'net_weight_kg' => 'Poids (kg)', 'weight_estimated' => 'Poids estimé (oui / non)',
             'quantity' => 'Quantité', 'unit' => 'Unité (kg, t, l, m³, pièce)', 'packaging' => 'Emballage', 'package_count' => 'Nombre d\'emballages', 'generated_at' => 'Date du lot',
@@ -86,6 +90,7 @@ return [
         'zone_needed' => 'Le site « :site » a plusieurs zones et aucune aire de stockage : indiquez la zone.',
         'lot_unit' => 'Unité inconnue : « :value » (attendu : kg, t, l, m³ ou pièce).',
         'yes_no' => '« :field » : « :value » n\'est ni oui ni non.',
+        'rate' => 'Un taux de change relie deux devises différentes et est supérieur à 0.',
         'format' => [
             'integer' => '« :value » n\'est pas un nombre entier.',
             'decimal' => '« :value » n\'est pas un nombre.',

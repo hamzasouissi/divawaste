@@ -186,6 +186,12 @@ Route::middleware(['auth:sanctum', 'tenant'])->prefix('production')->group(funct
         // What it is, and what one piece weighs (to turn pieces into kilograms).
         'kind' => ['nullable', 'string', 'in:'.implode(',', RawMaterial::KINDS)],
         'unit_weight_kg' => ['nullable', 'decimal:0,6', 'gt:0', 'lte:100000'],
+        // Sent by the client (work "à façon"): no cost to the company. Else what it last paid for it, the estimate when no
+        // received lot is priced.
+        'supplied_by_client' => ['sometimes', 'boolean'],
+        'reference_price' => ['sometimes', 'nullable', 'decimal:0,6', 'gte:0'],
+        'reference_price_currency' => ['nullable', 'required_with:reference_price', 'string', 'size:3', 'exists:currencies,code'],
+        'reference_price_on' => ['nullable', 'date'],
     ];
     // The waste lines sent, each with its calculation and the figure it needs, or null when the form does not speak of
     // them. Only a material in metres is cut from a placement; the cutting shares make 100 %.
@@ -233,7 +239,10 @@ Route::middleware(['auth:sanctum', 'tenant'])->prefix('production')->group(funct
         ]
             // Not sent: left as it is (an older screen does not know them). A new fabric needs no saying: metres with a laize and a grammage.
             + (array_key_exists('kind', $input) || $create ? ['kind' => $input['kind'] ?? ($input['unit'] === 'm' && isset($input['width_cm'], $input['grammage_gsm']) ? 'fabric' : null)] : [])
-            + (array_key_exists('unit_weight_kg', $input) || $input['unit'] === 'm' ? ['unit_weight_kg' => $input['unit'] === 'm' ? null : $input['unit_weight_kg']] : []);
+            + (array_key_exists('unit_weight_kg', $input) || $input['unit'] === 'm' ? ['unit_weight_kg' => $input['unit'] === 'm' ? null : $input['unit_weight_kg']] : [])
+            + (array_key_exists('supplied_by_client', $input) ? ['supplied_by_client' => (bool) $input['supplied_by_client']] : [])
+            + (array_key_exists('reference_price', $input) ? ['reference_price' => $input['reference_price'], 'reference_price_currency' => $input['reference_price'] === null ? null : $input['reference_price_currency'],
+                'reference_price_on' => $input['reference_price'] === null ? null : ($input['reference_price_on'] ?? null)] : []);
     };
 
     Route::get('materials', function (Request $request, ProductionData $data) use ($view, $like, $page, $paged, $only) {
@@ -253,7 +262,12 @@ Route::middleware(['auth:sanctum', 'tenant'])->prefix('production')->group(funct
         $input = $request->validate($materialRules());
         $waste = $materialWaste($input);
         $material = DB::transaction(function () use ($input, $codes, $materialAttributes, $waste, $cutting) {
-            $material = RawMaterial::query()->create($materialAttributes($input, $codes, true));
+            $attributes = $materialAttributes($input, $codes, true);
+            if (($attributes['reference_price'] ?? null) !== null) {
+                $attributes['reference_price_on'] ??= now()->toDateString();
+                $attributes['reference_price_source'] = 'entered';
+            }
+            $material = RawMaterial::query()->create($attributes);
             if ($waste !== null) {
                 $cutting->save((int) $material->getAttribute('company_id'), (int) $material->id, $waste);
             }
@@ -273,7 +287,17 @@ Route::middleware(['auth:sanctum', 'tenant'])->prefix('production')->group(funct
             $attributes = $materialAttributes($input, $codes);
             // An estimated grammage stays one while it is kept as it is; the one a person gives is the fabric's.
             $kept = $attributes['grammage_gsm'] !== null && $material->grammage_gsm !== null && bccomp((string) $attributes['grammage_gsm'], (string) $material->grammage_gsm, 2) === 0;
-            $material->update($attributes + ['grammage_estimated' => $kept && $material->grammage_estimated]);
+            // A reference price a person changes is theirs, no longer the ERP's, from the day said (else today); one sent
+            // back as it was keeps its date and where it came from.
+            $typed = array_key_exists('reference_price', $attributes) && ($attributes['reference_price'] === null || $material->reference_price === null
+                || bccomp((string) $attributes['reference_price'], (string) $material->reference_price, 6) !== 0 || $attributes['reference_price_currency'] !== $material->reference_price_currency);
+            if ($typed && $attributes['reference_price'] !== null) {
+                $attributes['reference_price_on'] ??= now()->toDateString();
+            } elseif (! $typed && array_key_exists('reference_price', $attributes) && $attributes['reference_price_on'] === null) {
+                unset($attributes['reference_price_on']);
+            }
+            $material->update($attributes + ['grammage_estimated' => $kept && $material->grammage_estimated]
+                + ($typed ? ['reference_price_source' => $attributes['reference_price'] === null ? null : 'entered'] : []));
             if ($waste !== null) {
                 $cutting->save((int) $material->getAttribute('company_id'), (int) $material->id, $waste);
             }

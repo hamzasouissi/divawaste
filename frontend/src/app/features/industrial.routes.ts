@@ -62,6 +62,7 @@ export const INDUSTRIAL_ROUTES: Routes = [
   { path: 'admin/audit', canActivate: [permissionGuard('audit.view')], loadComponent: () => import('./admin/admin').then((m) => m.AuditPage), title: "Journal d'audit — DivaWaste" },
   // Settings moved out of the main navigation (G-05): one page each, reached from Paramètres.
   { path: 'settings/modules', canActivate: [permissionGuard('company.update')], loadComponent: () => import('./settings/settings').then((m) => m.ModulesPage), title: 'Modules — DivaWaste' },
+  { path: 'settings/exchange-rates', canActivate: [permissionGuard('company.update', 'production.finance.view')], loadComponent: () => import('./settings/exchange-rates').then((m) => m.ExchangeRatesPage), title: 'Taux de change — DivaWaste' },
   { path: 'settings/api-keys', canActivate: [permissionGuard('company.update')], loadComponent: () => import('./settings/api-keys').then((m) => m.ApiKeysPage), title: 'Clés d’accès API — DivaWaste' },
   { path: 'settings/reception', canActivate: [permissionGuard('waste_types.view')], loadComponent: () => import('./settings/settings').then((m) => m.ReceptionSettingsPage), title: 'Réception et écarts — DivaWaste' },
   { path: 'settings/scrap-reasons', canActivate: [permissionGuard('lots.view')], loadComponent: () => import('./settings/scrap-reasons').then((m) => m.ScrapReasonsPage), title: 'Motifs de rebut — DivaWaste' },

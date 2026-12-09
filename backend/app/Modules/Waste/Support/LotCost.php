@@ -15,9 +15,11 @@ use Illuminate\Support\Facades\DB;
  *
  * The price, in this order:
  *  - typed on the lot by a person (material_unit_price, per unit of its material quantity): basis 'entered';
+ *  - else nothing when the client supplies the material (work "à façon"): basis 'client', a value of 0;
  *  - else a batch of its raw material (lot de matière): the lot's own batch; the batch its OF consumed of that material;
  *    the last batch of the material received by the day the lot was produced. Its price per unit of the material is
- *    (amount + delivery cost) ÷ quantity, its price per kg the same amount ÷ the batch's weight in kg.
+ *    (amount + delivery cost) ÷ quantity, its price per kg the same amount ÷ the batch's weight in kg;
+ *  - else the material's reference price (what the company last paid for it): basis 'reference'.
  *
  * The value: the lot's material quantity × the price per unit when the quantity is given (as a scrap report counts it:
  * 2.156 m × 3.50), else its net weight × the price per kg. Quantities convert to kilograms as the cutting estimates
@@ -54,7 +56,7 @@ final class LotCost
         if ($materialId === null && $batchId !== null) {
             $materialId = $int(DB::table('raw_material_batches')->where('id', $batchId)->value('raw_material_id'));
         }
-        $material = $materialId === null ? null : DB::table('raw_materials')->where('id', $materialId)->first(['unit_id', 'width_cm', 'grammage_gsm', 'unit_weight_kg']);
+        $material = $materialId === null ? null : DB::table('raw_materials')->where('id', $materialId)->first(['unit_id', 'width_cm', 'grammage_gsm', 'unit_weight_kg', 'supplied_by_client', 'reference_price', 'reference_price_currency']);
         $codes = app(ReferenceCodes::class);
         $materialUnit = $material === null ? null : $codes->code('units', $material->unit_id === null ? null : (int) $material->unit_id);
         // The unit of the lot's quantity and of a typed price: the one given, else the material's own.
@@ -83,18 +85,31 @@ final class LotCost
             ];
         }
 
+        if ($material !== null && (bool) $material->supplied_by_client) {
+            $companyId = $int($lot->company_id ?? null);
+
+            return ['material_cost_per_kg' => '0.0000', 'material_unit_cost' => '0.00000', 'material_value' => '0.000',
+                'cost_currency_code' => $companyId === null ? null : DB::table('companies')->where('id', $companyId)->value('currency_code'),
+                'cost_batch_id' => null, 'cost_basis' => 'client'];
+        }
+
         [$batchId, $basis] = self::pricingBatch($batchId, $materialId,
             $int($lot->production_order_id ?? null), isset($lot->generated_at) ? substr((string) $lot->generated_at, 0, 10) : null, $int($lot->company_id ?? null));
-        if ($batchId === null) {
-            return self::NONE;
-        }
-        $batch = DB::table('raw_material_batches as b')->join('raw_materials as m', 'm.id', '=', 'b.raw_material_id')->where('b.id', $batchId)
+        $batch = $batchId === null ? null : DB::table('raw_material_batches as b')->join('raw_materials as m', 'm.id', '=', 'b.raw_material_id')->where('b.id', $batchId)
             ->first(['b.quantity', 'b.unit_price', 'b.total_amount', 'b.delivery_cost', 'b.currency_code', 'm.unit_id', 'm.width_cm', 'm.grammage_gsm', 'm.unit_weight_kg']);
-        if ($batch === null) {
+        if ($batch !== null) {
+            $perKg = self::perKg($batch);
+            $own = self::perUnit($batch);
+            $currency = $batch->currency_code;
+        } elseif ($material !== null && $material->reference_price !== null) {
+            // No priced batch: what the company last paid for the material, per unit of it.
+            $own = bcadd((string) $material->reference_price, '0', 5);
+            $kgPerOwn = self::positive(CuttingWaste::kilograms('1', $materialUnit, $material->width_cm, $material->grammage_gsm, $material->unit_weight_kg));
+            $perKg = $kgPerOwn === null ? null : bcdiv($own, $kgPerOwn, 4);
+            [$currency, $batchId, $basis] = [$material->reference_price_currency, null, 'reference'];
+        } else {
             return self::NONE;
         }
-        $perKg = self::perKg($batch);
-        $own = self::perUnit($batch);
         // Per unit of the lot's quantity: the batch's own unit as it is, another of the same kind by its size, any other
         // through the kilograms.
         $perUnit = match (true) {
@@ -116,7 +131,7 @@ final class LotCost
             'material_cost_per_kg' => $perKg ?? self::perKgOfValue($value, $weight),
             'material_unit_cost' => $perUnit === null ? null : bcadd($perUnit, '0', 5),
             'material_value' => $value,
-            'cost_currency_code' => $batch->currency_code,
+            'cost_currency_code' => $currency,
             'cost_batch_id' => $batchId,
             'cost_basis' => $basis,
         ];

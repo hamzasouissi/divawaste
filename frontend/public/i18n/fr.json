@@ -3304,7 +3304,14 @@
         "whole": "toute la matière"
       },
       "wasteProducedHint": "Chaque déchet a son calcul : une part de la chute de coupe (tissu), un taux de perte (fil), un poids par unité (cône vide), ou toute la matière (emballage).",
-      "wasteProducedNoneOther": "Aucun déchet indiqué : cette matière n'entre pas dans les déchets estimés."
+      "wasteProducedNoneOther": "Aucun déchet indiqué : cette matière n'entre pas dans les déchets estimés.",
+      "supply": "Approvisionnement",
+      "suppliedByClient": "Fournie par le client",
+      "suppliedByClientHint": "Travail à façon : le client envoie cette matière, elle ne coûte rien à l'entreprise (coût 0).",
+      "boughtHint": "Achetée par l'entreprise : son coût est celui de ses lots reçus, sinon son prix de référence.",
+      "bought": "Achetée par l'entreprise",
+      "referencePrice": "Prix de référence (par {{unit}})",
+      "referencePriceHint": "Le dernier prix d'achat : il estime le coût quand aucun lot reçu n'a de prix. Envoyé par l'ERP, ou saisi ici (il est alors gardé)."
     },
     "articles": {
       "title": "Articles",
@@ -3557,12 +3564,12 @@
       "no_production": "quantité fabriquée non saisie",
       "unknown_material_cost": "coût de certaines matières premières inconnu",
       "no_consumption": "consommation de matière première non saisie",
-      "expense_currency": "une dépense est dans une autre devise",
-      "order_currency": "la commande est dans une autre devise"
+      "expense_currency": "une dépense est dans une devise sans taux de change",
+      "order_currency": "la commande est dans une devise sans taux de change"
     },
     "costReason": {
       "no_price": "Ni ce lot ni aucun autre lot de cette matière première n'a de prix.",
-      "currency": "Le prix de ce lot est dans une autre devise que celle de la société."
+      "currency": "Le prix de ce lot est dans une devise sans taux de change (Paramètres › Taux de change)."
     },
     "producedStatus": {
       "produced": "Fabriqué",
@@ -3608,7 +3615,17 @@
       "pricesIntro": "Le coût de chaque livraison, livraison comprise. Une même matière première peut avoir un prix différent selon le fournisseur et la date.",
       "pricesEmpty": "Aucun lot reçu n’a de prix.",
       "versusAverage": "Écart au prix moyen",
-      "weightedAverage": "Prix moyen pondéré par les quantités"
+      "weightedAverage": "Prix moyen pondéré par les quantités",
+      "costToCompany": "Coût pour l'entreprise",
+      "referencePrice": "Prix de référence par {{unit}}",
+      "referenceHint": "{{source}} du {{date}}",
+      "sources": {
+        "invoice": "Facture d'achat",
+        "order": "Commande d'achat",
+        "supplier": "Prix fournisseur",
+        "import": "Envoyé par l'ERP",
+        "entered": "Saisi"
+      }
     },
     "received": {
       "title": "Lots reçus",
@@ -3669,7 +3686,9 @@
       "addLot": "Ajouter un lot",
       "enter": "Saisir une consommation",
       "noArticleMaterials": "L'article de cet OF n'a pas encore de matières premières. Ajoutez-les sur sa fiche (Référentiel › Articles), puis saisissez ici ce qui a été consommé.",
-      "noLotNamed": "Aucun lot reçu précisé : le coût vient du prix moyen de la matière, s'il est connu."
+      "noLotNamed": "Aucun lot reçu précisé : le coût vient du prix moyen de la matière, s'il est connu.",
+      "client": "Client",
+      "referenceHint": "Aucun lot reçu n'a de prix : estimé au prix de référence de la matière (son dernier achat)."
     },
     "produced": {
       "title": "Lots fabriqués",
@@ -3788,7 +3807,10 @@
       "margin": "marge {{pct}} %",
       "gainFormula": "Valeur de la production − coûts de production enregistrés (matières premières + autres dépenses). Marge brute sur les coûts saisis : ce n’est pas un résultat comptable.",
       "gainMissing": "Il manque :",
-      "gainEstimated": "Une partie du coût matière première est estimée au prix moyen (lots non précisés)."
+      "gainEstimated": "Une partie du coût matière première est estimée au prix moyen (lots non précisés).",
+      "expensesConverted": "{{count}} convertie(s) en {{currency}} au taux de leur date",
+      "expensesExcluded": "{{count}} dans une devise sans taux de change, laissée(s) de côté",
+      "convertedPrice": "{{price}} au taux {{rate}}"
     },
     "report": {
       "title": "Coûts et gains",
@@ -4651,6 +4673,10 @@
       "scrapReasons": {
         "title": "Motifs de rebut",
         "hint": "Les raisons de rebut, pour les statistiques par motif"
+      },
+      "exchangeRates": {
+        "title": "Taux de change",
+        "hint": "Convertir les achats, ventes et dépenses dans une autre devise"
       }
     },
     "modules": {
@@ -5198,5 +5224,28 @@
       "goneTitle": "Ce catalogue n’est pas disponible",
       "goneBody": "Le lien a peut-être changé, ou le catalogue n’est plus public. Demandez le lien à jour à l’entreprise."
     }
+  },
+  "exchangeRates": {
+    "title": "Taux de change",
+    "subtitle": "Un montant dans une autre devise compte en {{currency}} au taux de sa date : le dernier taux de la paire à cette date.",
+    "new": "Nouveau taux",
+    "edit": "Modifier le taux",
+    "base": "Devise",
+    "quote": "Vaut, en",
+    "rate": "Taux",
+    "validFrom": "À partir du",
+    "add": "Ajouter",
+    "pair": "Taux",
+    "inverse": "Dans l'autre sens",
+    "source": "Origine",
+    "hint": "Par exemple 1 EUR = 3,358 TND. Un taux vaut jusqu'au suivant de la même paire ; une date antérieure au premier prend le premier. Votre ERP envoie le sien ; celui saisi ici pour le même jour est gardé.",
+    "sources": {
+      "manual": "Saisi",
+      "import": "ERP / import"
+    },
+    "none": "Aucun taux : les montants dans une autre devise que {{currency}} sont laissés de côté et signalés.",
+    "saved": "Taux enregistré.",
+    "deleteConfirm": "Supprimer le taux {{pair}} ?",
+    "deleteHint": "Les montants de cette devise seront convertis avec les autres taux de la paire, ou laissés de côté s'il n'y en a plus."
   }
 }

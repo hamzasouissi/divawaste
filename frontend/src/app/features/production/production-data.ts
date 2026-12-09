@@ -90,6 +90,14 @@ export interface RawMaterial {
   waste_types_inherited: boolean;
   batches: MaterialBatch[];
   average_unit_cost: string | null;
+  /** Sent by the client (work "à façon"): it costs the company nothing. */
+  supplied_by_client?: boolean;
+  /** What the company last paid for it (an ERP's purchase, or typed), its currency, date and origin; and in the company's currency. */
+  reference_price?: string | null;
+  reference_price_currency?: string | null;
+  reference_price_on?: string | null;
+  reference_price_source?: 'invoice' | 'order' | 'supplier' | 'import' | 'entered' | null;
+  reference_unit_cost?: string | null;
   summary?: {
     received_lots: number; received: string | null; consumed: string; unallocated: string; orders: number; waste_lots: number; waste_kg: string;
     purchase_value: string | null; unpriced_lots: number | null;
@@ -196,9 +204,15 @@ export interface ConsumptionLine {
   notes: string | null;
   unit_cost: string | null;
   cost: string | null;
-  /** lot = price of the received lot; average = estimated at the average of the material; unknown = no price at all. */
-  basis: 'lot' | 'average' | 'unknown' | null;
+  /**
+   * lot = price of the received lot; client = supplied by the client, nothing paid; average = estimated at the average of
+   * the material; reference = estimated at its reference price (last purchase); unknown = no price at all.
+   */
+  basis: 'lot' | 'client' | 'average' | 'reference' | 'unknown' | null;
   reason: string | null;
+  /** A lot bought in another currency: its own price before conversion. */
+  source_unit_cost?: string | null;
+  source_currency?: string | null;
 }
 
 export interface ConsumedMaterial {
@@ -217,6 +231,9 @@ export interface ConsumedMaterial {
   allocated: string;
   unallocated: string;
   average_unit_cost: string | null;
+  /** Sent by the client: costs nothing. Else its reference price, in the company's currency. */
+  supplied_by_client?: boolean;
+  reference_unit_cost?: string | null;
   planned_cost: string | null;
   cost_known: string | null;
   cost_estimated: string | null;
@@ -268,7 +285,8 @@ export interface OfFinance {
   currency: string;
   material_cost: { known: string; estimated: string; total: string; complete: boolean; unknown_lines: number };
   planned_material_cost: string | null;
-  expenses: { total: string; by_category: Record<string, string>; excluded: number };
+  /** excluded: in a currency without a rate; converted: counted at the company's rate. */
+  expenses: { total: string; by_category: Record<string, string>; excluded: number; converted?: number };
   total_cost: string;
   cost_complete: boolean;
   produced: { quantity: number | null; delivered: number; source: 'lots' | 'order' | null };
@@ -276,6 +294,8 @@ export interface OfFinance {
   revenue: {
     unit_price: string | null; net_unit_price: string | null; planned_value: string | null; produced_value: string | null; delivered_value: string | null;
     order: { ulid: string; order_number: string } | null; order_value: string | null; invoiced: string | null; invoiced_scope: 'of' | 'order' | null; uninvoiced: string | null;
+    /** A sale in another currency: that currency, the rate of the day it was ordered, its own price. */
+    order_currency?: string | null; exchange_rate?: string | null; source_unit_price?: string | null;
   };
   gain: { revenue: string | null; cost: string | null; amount: string | null; margin_pct: number | null; estimated: boolean; missing: string[] };
   warnings: string[];

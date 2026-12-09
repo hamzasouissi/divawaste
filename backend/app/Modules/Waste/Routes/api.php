@@ -13,6 +13,7 @@ use App\Modules\Sites\Actions\EvaluateStockThresholds;
 use App\Modules\Sites\Models\Zone;
 use App\Modules\Sites\Support\StockQuery;
 use App\Modules\Tenancy\Rules\TenantExists;
+use App\Modules\Tenancy\Support\ExchangeRates;
 use App\Modules\Tenancy\TenantContext;
 use App\Modules\Waste\Actions\CreateWasteLot;
 use App\Modules\Waste\Actions\LotComposition;
@@ -427,13 +428,19 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
             ->when($siteIds !== null, fn ($query) => $query->whereIn('site_id', $siteIds))
             ->when($from, fn ($query, $value) => $query->where('generated_at', '>=', $value))
             ->when($to, fn ($query, $value) => $query->where('generated_at', '<', now()->parse($value)->addDay()->startOfDay()))
-            ->groupBy('scrap_reason_id')
-            ->get(['scrap_reason_id', DB::raw('count(*) as lots'), DB::raw('coalesce(sum(net_weight_kg), 0) as weight_kg'), DB::raw('sum(material_value) as material_value'),
-                DB::raw('count(distinct cost_currency_code) as currencies'), DB::raw('max(cost_currency_code) as currency')])
-            ->keyBy('scrap_reason_id');
+            ->groupBy('scrap_reason_id', 'cost_currency_code')
+            ->get(['scrap_reason_id', 'cost_currency_code', DB::raw('count(*) as lots'), DB::raw('coalesce(sum(net_weight_kg), 0) as weight_kg'), DB::raw('sum(material_value) as material_value')])
+            ->groupBy('scrap_reason_id');
+        // Values in another currency at the company's latest rate; one without a rate keeps the total from being added up.
+        $rates = ExchangeRates::forCompany(app(TenantContext::class)->companyId());
 
-        return $reasons->map(function (ScrapReason $reason) use ($totals, $money) {
-            $total = $totals->get($reason->id);
+        return $reasons->map(function (ScrapReason $reason) use ($totals, $money, $rates) {
+            $rows = $totals->get($reason->id, collect());
+            $valued = $rows->whereNotNull('material_value');
+            $converted = $valued->map(fn ($row) => $rates->convert((string) $row->material_value, $row->cost_currency_code, null, 3));
+            $total = $rows->isEmpty() ? null : (object) ['lots' => $rows->sum('lots'), 'weight_kg' => $rows->sum('weight_kg'),
+                'material_value' => $valued->isEmpty() || $converted->contains(null) ? null : $converted->reduce(fn (string $sum, $value) => bcadd($sum, $value, 3), '0'),
+                'currency' => $rates->currency];
 
             return $reason->summary() + [
                 'description' => $reason->description,
@@ -441,8 +448,7 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
                 'is_active' => $reason->is_active,
                 'lots' => (int) ($total->lots ?? 0),
                 'weight_kg' => number_format((float) ($total->weight_kg ?? 0), 3, '.', ''),
-                // One currency or the value is not added up.
-                'material_value' => $money && $total !== null && $total->material_value !== null && (int) $total->currencies === 1
+                'material_value' => $money && $total !== null && $total->material_value !== null
                     ? ['amount' => number_format((float) $total->material_value, 3, '.', ''), 'currency' => $total->currency] : null,
             ];
         })->values();

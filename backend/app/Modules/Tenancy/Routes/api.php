@@ -7,6 +7,7 @@ use App\Modules\Production\Support\ImportEngine;
 use App\Modules\Tenancy\Actions\RegisterCompany;
 use App\Modules\Tenancy\Actions\ReviewCompany;
 use App\Modules\Tenancy\Models\Company;
+use App\Modules\Tenancy\Models\ExchangeRate;
 use App\Modules\Tenancy\Requests\RegisterCompanyRequest;
 use App\Modules\Tenancy\Resources\CompanyResource;
 use App\Modules\Tenancy\Support\CompanyModules;
@@ -177,6 +178,53 @@ Route::middleware(['auth:sanctum', 'tenant'])->group(function () {
 
         return response()->json(['data' => (object) $saved]);
     })->name('company.import-mappings.update');
+
+    /*
+     * Exchange rates: an amount in another currency (a purchase in dinars, a sale in euros) counts in the company's
+     * currency at the rate of its date. Read by who sees production money, kept by who changes the company; an ERP sends
+     * its own through the imports.
+     */
+    $rateRow = fn (ExchangeRate $rate) => ['ulid' => $rate->ulid, 'base_currency' => $rate->base_currency_code, 'quote_currency' => $rate->quote_currency_code,
+        'rate' => rtrim(rtrim((string) $rate->rate, '0'), '.'), 'valid_from' => $rate->valid_from->toDateString(), 'source' => $rate->source, 'updated_at' => $rate->updated_at?->toIso8601ZuluString()];
+    $rateInput = fn (Request $request, ?ExchangeRate $rate = null) => $request->validate([
+        'base_currency' => ['required', 'string', 'size:3', 'exists:currencies,code', 'different:quote_currency'],
+        'quote_currency' => ['required', 'string', 'size:3', 'exists:currencies,code'],
+        'rate' => ['required', 'decimal:0,8', 'gt:0', 'lt:10000000000'],
+        'valid_from' => ['required', 'date',
+            Rule::unique('exchange_rates', 'valid_from')->where('company_id', app(TenantContext::class)->companyId())
+                ->where('base_currency_code', (string) $request->input('base_currency'))->where('quote_currency_code', (string) $request->input('quote_currency'))->ignore($rate?->id)],
+    ]);
+    $rateValues = fn (array $input) => ['base_currency_code' => $input['base_currency'], 'quote_currency_code' => $input['quote_currency'], 'rate' => $input['rate'],
+        'valid_from' => $input['valid_from'], 'source' => 'manual'];
+
+    Route::get('company/exchange-rates', function (Request $request) use ($current, $rateRow) {
+        abort_unless($request->user()->can('company.update') || $request->user()->can('production.finance.view'), 403);
+
+        return response()->json([
+            'data' => ExchangeRate::query()->orderBy('base_currency_code')->orderBy('quote_currency_code')->orderByDesc('valid_from')->get()->map($rateRow)->values(),
+            'meta' => ['currency' => $current()->currency_code, 'currencies' => DB::table('currencies')->where('is_active', true)->orderBy('code')->pluck('code')],
+        ]);
+    })->name('company.exchange-rates.index');
+
+    Route::post('company/exchange-rates', function (Request $request) use ($rateRow, $rateInput, $rateValues) {
+        abort_unless($request->user()->can('company.update'), 403);
+
+        return response()->json(['data' => $rateRow(ExchangeRate::query()->create($rateValues($rateInput($request))))], 201);
+    })->name('company.exchange-rates.store');
+
+    Route::put('company/exchange-rates/{rate}', function (Request $request, ExchangeRate $rate) use ($rateRow, $rateInput, $rateValues) {
+        abort_unless($request->user()->can('company.update'), 403);
+        $rate->update($rateValues($rateInput($request, $rate)));
+
+        return response()->json(['data' => $rateRow($rate)]);
+    })->name('company.exchange-rates.update');
+
+    Route::delete('company/exchange-rates/{rate}', function (Request $request, ExchangeRate $rate) {
+        abort_unless($request->user()->can('company.update'), 403);
+        $rate->delete();
+
+        return response()->noContent();
+    })->name('company.exchange-rates.destroy');
 
     // M0-07.
     Route::get('onboarding', fn () => response()->json(['data' => Onboarding::state($current())]))->name('onboarding.show');

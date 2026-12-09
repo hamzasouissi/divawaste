@@ -8032,6 +8032,120 @@ paths:
         required: true
         schema:
           type: string
+  /api/v1/company/exchange-rates:
+    get:
+      summary: 'List company exchange rates'
+      operationId: listCompanyExchangeRates
+      description: "Exchange rates: an amount in another currency counts in the company's currency at the rate of its date. `meta` gives the company's currency and the currencies to choose from.\n\nPermission: `company.update` or `production.finance.view`."
+      tags:
+        - Tenancy
+      parameters: []
+      responses:
+        401:
+          description: 'No valid session or token.'
+          content:
+            application/json:
+              schema:
+                type: object
+                example:
+                  type: 'about:blank'
+                  title: Unauthorized
+                  status: 401
+                  code: UNAUTHENTICATED
+                  request_id: 01J9ZX5E8Q4T7M2K6R3W0V1YNB
+        403:
+          description: 'The user does not hold `company.update` or `production.finance.view`.'
+    post:
+      summary: 'Store company exchange rates'
+      operationId: storeCompanyExchangeRates
+      description: "A rate typed in DivaWaste (one per pair and day).\n\nPermission: `company.update`."
+      tags:
+        - Tenancy
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [base_currency, quote_currency, rate, valid_from]
+              properties:
+                base_currency: { type: string, example: EUR, description: '1 unit of this currency…' }
+                quote_currency: { type: string, example: TND, description: '…is worth `rate` of this one.' }
+                rate: { type: number, example: 3.358 }
+                valid_from: { type: string, format: date, example: '2024-12-23', description: 'Holds until the next rate of the same pair.' }
+      responses:
+        401:
+          description: 'No valid session or token.'
+          content:
+            application/json:
+              schema:
+                type: object
+                example:
+                  type: 'about:blank'
+                  title: Unauthorized
+                  status: 401
+                  code: UNAUTHENTICATED
+                  request_id: 01J9ZX5E8Q4T7M2K6R3W0V1YNB
+        403:
+          description: 'The user does not hold `company.update`.'
+  '/api/v1/company/exchange-rates/{rate}':
+    put:
+      summary: 'Update company exchange rates'
+      operationId: updateCompanyExchangeRates
+      description: "Permission: `company.update`."
+      tags:
+        - Tenancy
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [base_currency, quote_currency, rate, valid_from]
+              properties:
+                base_currency: { type: string, example: EUR, description: '1 unit of this currency…' }
+                quote_currency: { type: string, example: TND, description: '…is worth `rate` of this one.' }
+                rate: { type: number, example: 3.358 }
+                valid_from: { type: string, format: date, example: '2024-12-23', description: 'Holds until the next rate of the same pair.' }
+      responses:
+        401:
+          description: 'No valid session or token.'
+          content:
+            application/json:
+              schema:
+                type: object
+                example:
+                  type: 'about:blank'
+                  title: Unauthorized
+                  status: 401
+                  code: UNAUTHENTICATED
+                  request_id: 01J9ZX5E8Q4T7M2K6R3W0V1YNB
+        403:
+          description: 'The user does not hold `company.update`.'
+    delete:
+      summary: 'Delete company exchange rates'
+      operationId: deleteCompanyExchangeRates
+      description: "Permission: `company.update`."
+      tags:
+        - Tenancy
+      parameters: []
+      responses:
+        401:
+          description: 'No valid session or token.'
+          content:
+            application/json:
+              schema:
+                type: object
+                example:
+                  type: 'about:blank'
+                  title: Unauthorized
+                  status: 401
+                  code: UNAUTHENTICATED
+                  request_id: 01J9ZX5E8Q4T7M2K6R3W0V1YNB
+        403:
+          description: 'The user does not hold `company.update`.'
   /api/v1/company/logo:
     post:
       summary: 'Create company logo'

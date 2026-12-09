@@ -3304,7 +3304,14 @@
         "whole": "all of it"
       },
       "wasteProducedHint": "Each waste has its calculation: a share of the cutting waste (fabric), a loss rate (thread), a weight per unit (empty cone), or all of it (packaging).",
-      "wasteProducedNoneOther": "No waste given: this material does not count in the expected waste."
+      "wasteProducedNoneOther": "No waste given: this material does not count in the expected waste.",
+      "supply": "Supply",
+      "suppliedByClient": "Supplied by the client",
+      "suppliedByClientHint": "Cut-make-trim: the client sends this material, it costs the company nothing (cost 0).",
+      "boughtHint": "Bought by the company: its cost is that of its received lots, else its reference price.",
+      "bought": "Bought by the company",
+      "referencePrice": "Reference price (per {{unit}})",
+      "referencePriceHint": "The last purchase price: it estimates the cost when no received lot has a price. Sent by the ERP, or typed here (then kept)."
     },
     "articles": {
       "title": "Articles",
@@ -3557,12 +3564,12 @@
       "no_production": "quantity produced not entered",
       "unknown_material_cost": "cost of some raw materials unknown",
       "no_consumption": "raw material consumption not entered",
-      "expense_currency": "an expense is in another currency",
-      "order_currency": "the order is in another currency"
+      "expense_currency": "an expense is in a currency without an exchange rate",
+      "order_currency": "the order is in a currency without an exchange rate"
     },
     "costReason": {
       "no_price": "Neither this lot nor any other lot of this raw material has a price.",
-      "currency": "The price of this lot is in another currency than the company’s."
+      "currency": "The price of this lot is in a currency without an exchange rate (Settings › Exchange rates)."
     },
     "producedStatus": {
       "produced": "Produced",
@@ -3608,7 +3615,17 @@
       "pricesIntro": "The cost of each delivery, delivery included. The same raw material can have a different price by supplier and date.",
       "pricesEmpty": "No received lot has a price.",
       "versusAverage": "Gap to average price",
-      "weightedAverage": "Average price weighted by quantities"
+      "weightedAverage": "Average price weighted by quantities",
+      "costToCompany": "Cost to the company",
+      "referencePrice": "Reference price per {{unit}}",
+      "referenceHint": "{{source}} of {{date}}",
+      "sources": {
+        "invoice": "Purchase invoice",
+        "order": "Purchase order",
+        "supplier": "Supplier price",
+        "import": "Sent by the ERP",
+        "entered": "Typed"
+      }
     },
     "received": {
       "title": "Received lots",
@@ -3669,7 +3686,9 @@
       "addLot": "Add a lot",
       "enter": "Enter a consumption",
       "noArticleMaterials": "The article of this MO has no raw materials yet. Add them on its page (Catalogue › Articles), then enter here what was consumed.",
-      "noLotNamed": "No received lot named: the cost comes from the average price of the material, when known."
+      "noLotNamed": "No received lot named: the cost comes from the average price of the material, when known.",
+      "client": "Client",
+      "referenceHint": "No received lot has a price: estimated at the material's reference price (its last purchase)."
     },
     "produced": {
       "title": "Produced lots",
@@ -3788,7 +3807,10 @@
       "margin": "margin {{pct}} %",
       "gainFormula": "Value of production − recorded production costs (raw materials + other expenses). Gross margin on entered costs: this is not an accounting result.",
       "gainMissing": "Missing:",
-      "gainEstimated": "Part of the raw material cost is estimated at the average price (lots not specified)."
+      "gainEstimated": "Part of the raw material cost is estimated at the average price (lots not specified).",
+      "expensesConverted": "{{count}} converted to {{currency}} at the rate of their date",
+      "expensesExcluded": "{{count}} in a currency without an exchange rate, left out",
+      "convertedPrice": "{{price}} at the rate {{rate}}"
     },
     "report": {
       "title": "Costs and gains",
@@ -4651,6 +4673,10 @@
       "scrapReasons": {
         "title": "Scrap reasons",
         "hint": "Why material is scrapped, for statistics per reason"
+      },
+      "exchangeRates": {
+        "title": "Exchange rates",
+        "hint": "Convert purchases, sales and expenses in another currency"
       }
     },
     "modules": {
@@ -5198,5 +5224,28 @@
       "goneTitle": "This catalogue is not available",
       "goneBody": "The link may have changed, or the catalogue is no longer public. Ask the company for the current link."
     }
+  },
+  "exchangeRates": {
+    "title": "Exchange rates",
+    "subtitle": "An amount in another currency counts in {{currency}} at the rate of its date: the latest rate of the pair on that day.",
+    "new": "New rate",
+    "edit": "Edit the rate",
+    "base": "Currency",
+    "quote": "Is worth, in",
+    "rate": "Rate",
+    "validFrom": "From",
+    "add": "Add",
+    "pair": "Rate",
+    "inverse": "The other way",
+    "source": "Origin",
+    "hint": "For example 1 EUR = 3.358 TND. A rate holds until the next one of the same pair; a date before the first takes the first. Your ERP sends its own; the one typed here for the same day is kept.",
+    "sources": {
+      "manual": "Typed",
+      "import": "ERP / import"
+    },
+    "none": "No rate: amounts in another currency than {{currency}} are left out and reported.",
+    "saved": "Rate saved.",
+    "deleteConfirm": "Delete the rate {{pair}}?",
+    "deleteHint": "Amounts in this currency will be converted with the other rates of the pair, or left out if there are none."
   }
 }

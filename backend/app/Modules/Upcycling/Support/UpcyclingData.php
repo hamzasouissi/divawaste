@@ -162,8 +162,11 @@ final class UpcyclingData
                 $avoidedKg = bcadd($avoidedKg, (string) $row->kg, 3);
             }
         }
-        $currency = $this->finance->currency();
-        $value = (clone $used)->where(fn ($query) => $query->where('u.currency_code', $currency)->orWhereNull('u.currency_code'))->sum('u.material_value');
+        $rates = $this->finance->rates();
+        $currency = $rates->currency;
+        // Each lot in the company's currency at the rate of the day it was used; one that does not convert is left out.
+        $value = (clone $used)->whereNotNull('u.material_value')->get(['u.material_value', 'u.currency_code', 'u.used_on'])
+            ->reduce(fn (string $sum, $row) => bcadd($sum, $rates->convert((string) $row->material_value, $row->currency_code, $row->used_on, 3) ?? '0', 3), '0');
 
         $produced = DB::table('produced_lots as p')->join('production_orders as o', 'o.id', '=', 'p.production_order_id')->join('articles as a', 'a.id', '=', 'o.article_id')
             ->where('p.company_id', $companyId)->where('o.kind', 'upcycling')->where('p.status', '!=', 'cancelled')
@@ -287,17 +290,17 @@ final class UpcyclingData
     }
 
     /**
-     * Production's figures of the order, with the material of its waste counted as a cost (in the order's currency;
-     * a lot valued in another currency is left out and said).
+     * Production's figures of the order, with the material of its waste counted as a cost (in the company's currency,
+     * each lot at the rate of the day it was used; a lot in a currency without a rate is left out and said).
      *
      * @param  array<string, mixed>  $finance
      * @return array<string, mixed>
      */
     private function withWaste(array $finance, Collection $used): array
     {
-        $currency = $finance['currency'];
-        $same = $used->filter(fn ($row) => $row->material_value !== null && ($row->currency_code === null || $row->currency_code === $currency));
-        $waste = bcadd((string) $same->reduce(fn (string $sum, $row) => bcadd($sum, (string) $row->material_value, 3), '0'), '0', 3);
+        $rates = $this->finance->rates();
+        $inCurrency = fn ($row) => $row->material_value === null ? null : $rates->convert((string) $row->material_value, $row->currency_code, $row->used_on, 3);
+        $waste = bcadd((string) $used->reduce(fn (string $sum, $row) => bcadd($sum, $inCurrency($row) ?? '0', 3), '0'), '0', 3);
         $total = bcadd((string) $finance['total_cost'], $waste, 3);
         $value = $finance['revenue']['produced_value'] ?? null;
         $gain = $value === null ? null : bcsub((string) $value, $total, 3);
@@ -305,7 +308,7 @@ final class UpcyclingData
         return $finance + ['waste' => [
             'value' => $waste,
             'unvalued_lots' => $used->whereNull('material_value')->count(),
-            'other_currency_lots' => $used->filter(fn ($row) => $row->material_value !== null && $row->currency_code !== null && $row->currency_code !== $currency)->count(),
+            'other_currency_lots' => $used->filter(fn ($row) => $row->material_value !== null && $inCurrency($row) === null)->count(),
             'total_cost' => $total,
             'gain' => $gain,
             'margin_pct' => $gain === null || bccomp((string) $value, '0', 3) <= 0 ? null : round((float) $gain / (float) $value * 100, 1),

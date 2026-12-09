@@ -20,6 +20,7 @@ use App\Modules\Production\Models\Size;
 use App\Modules\Production\Models\SizeGrid;
 use App\Modules\Sites\Models\Site;
 use App\Modules\Sites\Models\Zone;
+use App\Modules\Tenancy\Models\ExchangeRate;
 use App\Modules\Tenancy\TenantContext;
 use App\Modules\Waste\Actions\CreateWasteLot;
 use App\Modules\Waste\Models\WasteLot;
@@ -64,7 +65,11 @@ final class ImportEngine
         'clients' => ['code' => ['text', false], 'name' => ['text', true], 'country_code' => ['text', false], 'contact_name' => ['text', false], 'email' => ['text', false], 'phone' => ['text', false]],
         'suppliers' => ['code' => ['text', false], 'name' => ['text', true], 'country_code' => ['text', false], 'contact_name' => ['text', false], 'email' => ['text', false], 'phone' => ['text', false]],
         'materials' => ['reference' => ['text', true], 'name' => ['text', false], 'category' => ['text', false], 'supplier' => ['text', false], 'unit' => ['text', false], 'color_label' => ['text', false],
-            'grammage_gsm' => ['decimal', false], 'grammage_estimated' => ['text', false], 'width_cm' => ['decimal', false], 'nature' => ['text', false], 'unit_weight_kg' => ['decimal', false], 'waste_type' => ['text', false], 'batch_number' => ['text', false], 'received_on' => ['date', false], 'batch_quantity' => ['decimal', false]],
+            'grammage_gsm' => ['decimal', false], 'grammage_estimated' => ['text', false], 'width_cm' => ['decimal', false], 'nature' => ['text', false], 'unit_weight_kg' => ['decimal', false], 'waste_type' => ['text', false], 'batch_number' => ['text', false], 'received_on' => ['date', false], 'batch_quantity' => ['decimal', false],
+            // Sent by the client (work "à façon"): no cost to the company. Else what it last paid for it, with its currency and date.
+            'supplied_by_client' => ['text', false], 'reference_price' => ['decimal', false], 'reference_price_currency' => ['text', false], 'reference_price_on' => ['date', false],
+            // Where an ERP took it: a purchase invoice, a purchase order, the supplier's last price.
+            'reference_price_source' => ['text', false]],
         'articles' => ['reference' => ['text', true], 'name' => ['text', false], 'family' => ['text', false], 'client' => ['text', false], 'material' => ['text', false], 'quantity_per_piece' => ['decimal', false]],
         'orders' => ['order_number' => ['text', true], 'client' => ['text', true], 'article' => ['text', true], 'quantity' => ['integer', true], 'unit_price' => ['decimal', false],
             'ordered_on' => ['date', false], 'due_on' => ['date', false], 'currency' => ['text', false]],
@@ -89,6 +94,8 @@ final class ImportEngine
             'incurred_on' => ['date', false], 'supplier' => ['text', false], 'currency' => ['text', false]],
         'invoices' => ['number' => ['text', true], 'customer_order' => ['text', true], 'amount' => ['decimal', true], 'kind' => ['text', false], 'issued_on' => ['date', false],
             'manufacturing_order' => ['text', false], 'currency' => ['text', false]],
+        // Exchange rates: 1 unit of the currency is worth `rate` of the other one (the company's when none is said), from a day on.
+        'exchange_rates' => ['currency' => ['text', true], 'rate' => ['decimal', true], 'quote_currency' => ['text', false], 'valid_from' => ['date', false]],
         // Waste lots, for any company (not only production): the site and the waste are enough, the rest is optional.
         'waste_lots' => ['site' => ['text', true], 'zone' => ['text', false], 'waste_type' => ['text', true], 'net_weight_kg' => ['decimal', false], 'weight_estimated' => ['text', false],
             'quantity' => ['decimal', false], 'unit' => ['text', false], 'packaging' => ['text', false], 'package_count' => ['integer', false], 'generated_at' => ['date', false],
@@ -104,10 +111,10 @@ final class ImportEngine
     /** Fields of a waste lot that tie it to production: left out for a company that does not follow it. */
     public const PRODUCTION_FIELDS = ['manufacturing_order', 'step'];
 
-    public const MONEY_FIELDS = ['unit_price', 'total_amount', 'delivery_cost', 'currency', 'amount'];
+    public const MONEY_FIELDS = ['unit_price', 'total_amount', 'delivery_cost', 'currency', 'amount', 'reference_price', 'reference_price_currency'];
 
     /** Targets that are nothing but money. */
-    public const MONEY_TARGETS = ['expenses', 'invoices'];
+    public const MONEY_TARGETS = ['expenses', 'invoices', 'exchange_rates'];
 
     /** What a cell of each column looks like, shown next to the column in the wizard. */
     public const EXAMPLES = [
@@ -120,6 +127,8 @@ final class ImportEngine
         'kind' => 'facture', 'issued_on' => '30/03/2026', 'order_number' => 'OF-2026-014', 'article' => 'JEAN-501', 'client' => 'Maison Dupont', 'quantity_planned' => '1200',
         'zone' => 'Aire de stockage', 'waste_type' => 'Chutes de coupe', 'net_weight_kg' => '125,5', 'weight_estimated' => 'oui / non', 'packaging' => 'Big bag', 'package_count' => '3',
         'generated_at' => '12/03/2026', 'notes' => 'Atelier 2', 'external_reference' => 'ERP-88541',
+        'supplied_by_client' => 'oui / non', 'reference_price' => '12,800', 'reference_price_currency' => 'TND', 'reference_price_on' => '02/03/2026',
+        'rate' => '3,358', 'quote_currency' => 'TND', 'valid_from' => '01/01/2026',
         'size' => 'M', 'length_m' => '2,35', 'layers_planned' => '40', 'layers_done' => '40', 'efficiency_pct' => '82', 'cut_on' => '14/03/2026',
     ];
 
@@ -208,6 +217,15 @@ final class ImportEngine
         'cut_on' => ['date de coupe', 'date coupe', 'coupe le', 'date', 'cut date'],
         'spreads.external_reference' => ['n matelas', 'numero matelas', 'matelas', 'reference externe', 'ref externe', 'id erp', 'external reference'],
         'spreads.notes' => ['observations', 'remarques', 'notes', 'commentaire'],
+        'supplied_by_client' => ['fourni par le client', 'fourni client', 'matiere client', 'client supplied', 'supplied by client'],
+        'reference_price' => ['prix de reference', 'prix reference', 'dernier prix', 'prix d achat', 'prix achat', 'reference price', 'last price', 'purchase price'],
+        'reference_price_currency' => ['devise du prix', 'devise prix', 'devise', 'monnaie', 'currency'],
+        'reference_price_on' => ['date du prix', 'date prix', 'date dernier prix', 'price date'],
+        'reference_price_source' => ['origine du prix', 'source du prix', 'price source'],
+        'exchange_rates.currency' => ['devise', 'monnaie', 'currency', 'code devise'],
+        'rate' => ['taux', 'taux de change', 'cours', 'rate', 'exchange rate'],
+        'quote_currency' => ['devise de cotation', 'en', 'contre', 'quote currency', 'to'],
+        'valid_from' => ['date', 'a partir du', 'depuis', 'date d effet', 'valid from', 'from'],
     ];
 
     /** Words a file uses for a status, a category or a kind of document → the value kept. */
@@ -429,7 +447,15 @@ final class ImportEngine
             'width_cm' => $v['width_cm'], 'category' => $v['category'],
             'kind' => $v['nature'] === null ? null : (self::NATURES[self::normalize($v['nature'])] ?? throw new RuntimeException(__('imports.errors.nature', ['value' => $v['nature']]))),
             'unit_weight_kg' => $v['unit_weight_kg'],
-        ], fn ($value) => $value !== null));
+            'supplied_by_client' => $v['supplied_by_client'] === null ? null
+                : (self::YES_NO[self::normalize($v['supplied_by_client'])] ?? throw new RuntimeException(__('imports.errors.yes_no', ['field' => __('imports.fields.materials.supplied_by_client'), 'value' => $v['supplied_by_client']]))),
+        ], fn ($value) => $value !== null)
+            // The reference price a person typed in DivaWaste stays theirs.
+            + ($v['reference_price'] === null || $existing?->getAttribute('reference_price_source') === 'entered' ? [] : [
+                'reference_price' => $v['reference_price'], 'reference_price_currency' => $this->currency($v['reference_price_currency']) ?? $this->companyCurrency(),
+                'reference_price_on' => $v['reference_price_on'],
+                'reference_price_source' => in_array($v['reference_price_source'], ['invoice', 'order', 'supplier'], true) ? $v['reference_price_source'] : 'import',
+            ]));
         // A type of waste of the company, by its code or its name, never created from a file: the material leaves it all.
         if ($v['waste_type'] !== null) {
             $type = (int) (WasteType::query()->where('code', $v['waste_type'])->orWhere('name', $v['waste_type'])->value('id')
@@ -819,6 +845,26 @@ final class ImportEngine
     private function word(string $kind, string $value, string $field): string
     {
         return self::WORDS[$kind][self::normalize($value)] ?? throw new RuntimeException(__('imports.errors.unknown', ['what' => __("imports.fields.{$field}"), 'value' => $value]));
+    }
+
+    /**
+     * @param  array<string, mixed>  $v
+     * @param  array<string, int>  $also
+     */
+    private function importExchangeRates(array $v, array &$also): string
+    {
+        $base = $this->currency($v['currency']);
+        $quote = $this->currency($v['quote_currency']) ?? $this->companyCurrency();
+        if ($base === $quote || bccomp((string) $v['rate'], '0', 8) <= 0) {
+            throw new RuntimeException(__('imports.errors.rate'));
+        }
+        $key = ['base_currency_code' => $base, 'quote_currency_code' => $quote, 'valid_from' => $v['valid_from'] ?? now()->toDateString()];
+        // A rate typed in DivaWaste for the same day stays the one kept.
+        if (ExchangeRate::query()->where($key)->where('source', 'manual')->exists()) {
+            return 'unchanged';
+        }
+
+        return $this->upsert(ExchangeRate::class, $key, ['rate' => $v['rate'], 'source' => 'import', 'import_source' => $this->source]);
     }
 
     private function currency(?string $value): ?string

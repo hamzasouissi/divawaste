@@ -22,6 +22,8 @@ final class TableClassification
         // Owned by the industrial: partners that have no account on the platform.
         'external_partners',
         'waste_authorizations', 'waste_authorization_limits',
+        // The company's exchange rates, into its currency.
+        'exchange_rates',
         'production_clients', 'production_suppliers', 'raw_materials', 'raw_material_batches', 'articles', 'article_materials',
         'customer_orders', 'customer_order_lines', 'production_orders', 'production_order_steps', 'production_order_consumptions',
         'size_grids', 'cutting_spreads', 'sizes', 'raw_material_waste_types',

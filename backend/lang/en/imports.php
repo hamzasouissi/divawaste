@@ -6,7 +6,7 @@ return [
         'clients' => 'Clients', 'suppliers' => 'Suppliers', 'materials' => 'Raw materials', 'articles' => 'Articles',
         'orders' => 'Orders', 'manufacturing_orders' => 'Manufacturing orders', 'of_sizes' => 'Sizes of the OFs', 'spreads' => 'Spreads (cutting)',
         'received_lots' => 'Received lots (materials)', 'consumptions' => 'Materials consumed per order', 'produced_lots' => 'Produced lots',
-        'expenses' => 'Production expenses', 'invoices' => 'Customer invoices', 'waste_lots' => 'Waste lots',
+        'expenses' => 'Production expenses', 'invoices' => 'Customer invoices', 'waste_lots' => 'Waste lots', 'exchange_rates' => 'Exchange rates',
     ],
     'fields' => [
         'clients' => ['code' => 'Code', 'name' => 'Name', 'country_code' => 'Country (code)', 'contact_name' => 'Contact', 'email' => 'Email', 'phone' => 'Phone'],
@@ -14,6 +14,7 @@ return [
         'materials' => [
             'reference' => 'Reference', 'name' => 'Description', 'category' => 'Category', 'supplier' => 'Default supplier', 'unit' => 'Unit (m, kg, piece)', 'color_label' => 'Colour', 'waste_type' => 'Waste type produced',
             'grammage_gsm' => 'Weight (g/m²)', 'grammage_estimated' => 'Estimated weight (yes / no)', 'width_cm' => 'Width (cm)', 'nature' => 'Nature (fabric, thread, trim, packaging, chemical, other)', 'unit_weight_kg' => 'Weight of one piece (kg)', 'batch_number' => 'Received batch no.', 'received_on' => 'Reception date', 'batch_quantity' => 'Quantity received',
+            'supplied_by_client' => 'Supplied by the client (yes / no)', 'reference_price' => 'Reference price (last purchase)', 'reference_price_currency' => 'Currency of the reference price', 'reference_price_on' => 'Date of the reference price', 'reference_price_source' => 'Origin of the price (invoice, order, supplier)',
         ],
         'articles' => [
             'reference' => 'Reference', 'name' => 'Description', 'family' => 'Family', 'client' => 'Client', 'material' => 'Raw material',
@@ -56,6 +57,9 @@ return [
             'number' => 'Invoice number', 'customer_order' => 'Order number', 'amount' => 'Amount excl. tax', 'kind' => 'Type (invoice, credit note)', 'issued_on' => 'Date',
             'manufacturing_order' => 'Manufacturing order number', 'currency' => 'Currency',
         ],
+        'exchange_rates' => [
+            'currency' => 'Currency', 'rate' => 'Rate (1 unit of the currency is worth…)', 'quote_currency' => 'In currency (the company\'s by default)', 'valid_from' => 'Valid from',
+        ],
         'waste_lots' => [
             'site' => 'Site', 'zone' => 'Zone', 'waste_type' => 'Waste type', 'net_weight_kg' => 'Weight (kg)', 'weight_estimated' => 'Estimated weight (yes / no)',
             'quantity' => 'Quantity', 'unit' => 'Unit (kg, t, l, m³, piece)', 'packaging' => 'Packaging', 'package_count' => 'Number of packages', 'generated_at' => 'Lot date',
@@ -86,6 +90,7 @@ return [
         'zone_needed' => 'The site ":site" has several zones and no storage area: give the zone.',
         'lot_unit' => 'Unknown unit: ":value" (expected: kg, t, l, m³ or piece).',
         'yes_no' => '":field": ":value" is neither yes nor no.',
+        'rate' => 'An exchange rate links two different currencies and is above 0.',
         'format' => [
             'integer' => '":value" is not a whole number.',
             'decimal' => '":value" is not a number.',

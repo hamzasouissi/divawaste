@@ -115,6 +115,8 @@ final class PartnerInsights
     {
         $companyId = $this->context->companyId();
         $money = $this->data->money();
+        // Lots bought in another currency count at the rate of the day they were received.
+        $rates = $this->finance->rates();
         // What it delivered, and the materials it supplies: those delivered by it, and those it is the supplier of.
         $batches = $this->data->batches()->where('b.company_id', $companyId)->where('b.production_supplier_id', $supplier->id)
             ->orderByDesc('b.received_on')->orderByDesc('b.id')->get();
@@ -145,7 +147,7 @@ final class PartnerInsights
             $month = substr((string) $batch->received_on, 0, 7);
             $monthly[$month]['lots'] = ($monthly[$month]['lots'] ?? 0) + 1;
             if ($money) {
-                $monthly[$month]['purchase_value'] = bcadd($monthly[$month]['purchase_value'] ?? '0', ProductionFinance::lotPurchaseValue($batch) ?? '0', 3);
+                $monthly[$month]['purchase_value'] = bcadd($monthly[$month]['purchase_value'] ?? '0', ProductionFinance::lotPurchaseValueIn($batch, $rates) ?? '0', 3);
             }
         }
         foreach ($this->plan->cutTotals(null, $materialIds, 'month') as $month => $row) {
@@ -154,7 +156,7 @@ final class PartnerInsights
             }
         }
 
-        $rows = $materials->map(function ($material) use ($batches, $byMaterial, $cut, $offcuts, $kg, $money) {
+        $rows = $materials->map(function ($material) use ($batches, $byMaterial, $cut, $offcuts, $kg, $money, $rates) {
             $lots = $batches->where('raw_material_id', $material->id);
             $taken = $byMaterial->get($material->id, collect());
             $quantity = $taken->reduce(fn (string $sum, $row) => bcadd($sum, (string) $row->quantity, 3), '0');
@@ -166,8 +168,8 @@ final class PartnerInsights
                 'received' => $lots->contains(fn ($batch) => $batch->quantity !== null) ? $lots->reduce(fn (string $sum, $batch) => bcadd($sum, (string) ($batch->quantity ?? '0'), 3), '0') : null,
                 'consumed' => $quantity, 'consumed_kg' => $kg((int) $material->id, $quantity), 'orders' => $taken->pluck('production_order_id')->unique()->count(),
                 'cutting_waste_kg' => $cut[$material->id]['waste_kg'] ?? null, 'offcut_kg' => $offcuts['by_key'][$material->id] ?? null,
-                'purchase_value' => $money ? $lots->reduce(fn (string $sum, $batch) => bcadd($sum, ProductionFinance::lotPurchaseValue($batch) ?? '0', 3), '0') : null,
-                'average_unit_cost' => $money ? ProductionFinance::averageUnitCost($lots, $this->finance->currency()) : null,
+                'purchase_value' => $money ? $lots->reduce(fn (string $sum, $batch) => bcadd($sum, ProductionFinance::lotPurchaseValueIn($batch, $rates) ?? '0', 3), '0') : null,
+                'average_unit_cost' => $money ? ProductionFinance::averageUnitCost($lots, $rates) : null,
             ];
         })->sortByDesc(fn (array $row) => [$row['lots'], (float) $row['consumed']])->values();
 
@@ -184,9 +186,10 @@ final class PartnerInsights
                 'fabric_kg' => $fabric, 'cutting_waste_kg' => $waste, 'waste_pct' => $this->pct($waste, $fabric),
                 'offcut_lots' => $offcuts['lots'], 'offcut_kg' => $offcuts['kg'],
                 'money' => ! $money ? null : [
-                    'currency' => $this->finance->currency(),
-                    'purchase_value' => $batches->reduce(fn (string $sum, $batch) => bcadd($sum, ProductionFinance::lotPurchaseValue($batch) ?? '0', 3), '0'),
-                    'unpriced_lots' => $batches->filter(fn ($batch) => ProductionFinance::lotUnitCost($batch) === null)->count(),
+                    'currency' => $rates->currency,
+                    'purchase_value' => $batches->reduce(fn (string $sum, $batch) => bcadd($sum, ProductionFinance::lotPurchaseValueIn($batch, $rates) ?? '0', 3), '0'),
+                    // Without a price, or in a currency the company has no rate for.
+                    'unpriced_lots' => $batches->filter(fn ($batch) => ProductionFinance::lotUnitCostIn($batch, $rates) === null)->count(),
                 ],
             ],
             'monthly' => $this->months($monthly),
