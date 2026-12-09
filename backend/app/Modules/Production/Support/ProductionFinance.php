@@ -163,7 +163,7 @@ final class ProductionFinance
         $consumptions = DB::table('production_order_consumptions as c')
             ->leftJoin('production_steps as st', 'st.id', '=', 'c.production_step_id')->leftJoin('sites', 'sites.id', '=', 'c.site_id')
             ->where('c.company_id', $companyId)->whereIn('c.production_order_id', $ids)->orderBy('c.id')
-            ->get(['c.id', 'c.production_order_id', 'c.raw_material_id', 'c.raw_material_batch_id', 'c.quantity', 'c.consumed_on', 'c.notes',
+            ->get(['c.id', 'c.production_order_id', 'c.raw_material_id', 'c.raw_material_batch_id', 'c.quantity', 'c.delivered_quantity', 'c.consumed_on', 'c.notes',
                 'st.code as step', 'st.name as step_name', 'sites.ulid as site', 'sites.name as site_name'])->groupBy('production_order_id');
         $planned = DB::table('article_materials')->where('company_id', $companyId)->whereIn('article_id', $orders->pluck('article_id')->unique())
             ->get(['article_id', 'raw_material_id', 'quantity_per_piece'])->groupBy('article_id');
@@ -218,6 +218,7 @@ final class ProductionFinance
                 $usual = $materialAverage ?? $reference;
                 $usualBasis = $materialAverage !== null ? 'average' : 'reference';
                 $consumed = '0.000';
+                $toCutting = null;
                 $allocated = '0.000';
                 $rowKnown = '0.000';
                 $rowEstimated = '0.000';
@@ -227,6 +228,7 @@ final class ProductionFinance
                     $quantity = (string) $line->quantity;
                     $batch = $line->raw_material_batch_id === null ? null : ($batchById[$line->raw_material_batch_id] ?? null);
                     $consumed = bcadd($consumed, $quantity, 3);
+                    $toCutting = $line->delivered_quantity === null ? $toCutting : bcadd($toCutting ?? '0', (string) $line->delivered_quantity, 3);
                     [$unit, $basis, $reason] = [null, 'unknown', 'no_price'];
                     [$sourceUnit, $sourceCurrency] = [null, null];
                     if ($batch !== null) {
@@ -274,6 +276,8 @@ final class ProductionFinance
                     // A material of the article (with what one piece consumes), or one consumed beside it.
                     'in_article' => $row['per_piece'] !== null, 'per_piece' => $row['per_piece'],
                     'planned' => $row['planned'], 'consumed' => $consumed, 'variance' => $variance,
+                    // What the store delivered to the cutting room for it (rolls), when the ERP says it.
+                    'delivered' => $toCutting,
                     'variance_pct' => $variance === null || bccomp((string) $row['planned'], '0', 3) <= 0 ? null : round((float) $variance / (float) $row['planned'] * 100, 1),
                     // How much of what was consumed names its received lot.
                     'allocated' => $allocated, 'unallocated' => bcsub($consumed, $allocated, 3),

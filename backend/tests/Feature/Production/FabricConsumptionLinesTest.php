@@ -56,7 +56,8 @@ class FabricConsumptionLinesTest extends TestCase
         $this->import('articles', "Réf,Nom,Client,Matière,Qté\nMAC16C,Pantalon court,MAC,TS140,1.12\nMAC16C,Pantalon court,MAC,BTN,1\n",
             ['reference' => 0, 'name' => 1, 'client' => 2, 'material' => 3, 'quantity_per_piece' => 4]);
         $this->import('manufacturing_orders', "OF,Article,Quantité,Début\n35472,MAC16C,400,01/11/2025\n", ['order_number' => 0, 'article' => 1, 'quantity_planned' => 2, 'started_on' => 3]);
-        $this->import('consumptions', "OF,Matière,Quantité\n35472,TS140,460\n35472,BTN,400\n", ['manufacturing_order' => 0, 'material' => 1, 'consumed_quantity' => 2]);
+        // 460 m issued for the OF out of 470 m of rolls the store delivered to the cutting room.
+        $this->import('consumptions', "OF,Matière,Quantité,Livré\n35472,TS140,460,470\n35472,BTN,400,\n", ['manufacturing_order' => 0, 'material' => 1, 'consumed_quantity' => 2, 'delivered_quantity' => 3]);
         // Two spreads: 2.2 m × 100 layers cut, and 2 m × 10 planned, 8 cut.
         $this->import('spreads', "OF,Tissu,Longueur,Prévues,Faites,Date\n35472,TS140,2.2,100,100,03/11/2025\n35472,TS140,2,10,8,04/11/2025\n",
             ['manufacturing_order' => 0, 'material' => 1, 'length_m' => 2, 'layers_planned' => 3, 'layers_done' => 4, 'cut_on' => 5]);
@@ -70,11 +71,17 @@ class FabricConsumptionLinesTest extends TestCase
         // The button is no fabric: one line, the Nepal of OF 35472.
         $line = DB::table('fabric_consumption_lines')->sole();
         $this->assertSame([DB::table('production_clients')->where('code', 'MAC')->value('id'), 400], [(int) $line->production_client_id, (int) $line->pieces_planned]);
-        $this->assertSame(['448.000', '240.000', '236.000', 2, '460.000', '3.000', '1.500', 2],
-            [$line->planned_m, $line->marker_m, $line->cut_m, (int) $line->spreads, $line->issued_m, $line->offcut_m, $line->defect_m, (int) $line->waste_lot_count]);
+        $this->assertSame(['448.000', '240.000', '236.000', 2, '460.000', '470.000', '3.000', '1.500', 2],
+            [$line->planned_m, $line->marker_m, $line->cut_m, (int) $line->spreads, $line->issued_m, $line->delivered_m, $line->offcut_m, $line->defect_m, (int) $line->waste_lot_count]);
         // 3 m × 1.40 m × 250 g/m²: the offcut weighs 1.05 kg, an estimate from its fabric.
         $this->assertSame(['1.050', '0.525'], [$line->offcut_kg, $line->defect_kg]);
         $this->assertSame(['2025-11-03', '2025-11-04'], [(string) $line->first_cut_on, (string) $line->last_cut_on]);
         $this->assertSame((int) $line->production_order_id * 100000000 + (int) $line->raw_material_id, (int) $line->id);
+
+        // The OF's own page says the same: 460 m consumed, 470 m delivered to the cutting room.
+        $of = DB::table('production_orders')->where('id', $line->production_order_id)->value('ulid');
+        $fabric = collect($this->withToken($this->tokenFor($this->admin, $this->company))->getJson("/api/v1/production/manufacturing-orders/{$of}")->assertOk()->json('data.materials'))
+            ->firstWhere('reference', 'TS140');
+        $this->assertSame(['460.000', '470.000'], [$fabric['consumed'], $fabric['delivered']]);
     }
 }

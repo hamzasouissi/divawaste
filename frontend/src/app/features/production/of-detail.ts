@@ -575,7 +575,8 @@ export class ExpenseDialog {
                           <td class="num"><small class="m-label">{{ t('production.consumed.planned') }}</small>@if (m.planned === null) { <span class="dw-faint">—</span> } @else { {{ m.planned | dwQty: m.unit }}
                             @if (m.per_piece) { <div class="sub">{{ +m.per_piece | dwNumber: 4 }} {{ t('production.articles.perPieceUnit.' + m.unit) }}</div> } }</td>
                           <td class="num"><small class="m-label">{{ t('production.consumed.actual') }}</small>@if (m.lines.length === 0) { <span class="pending">{{ t('production.consumed.notEntered') }}</span> } @else {
-                            <strong>{{ m.consumed | dwQty: m.unit }}</strong><div class="sub">{{ t('production.consumed.linesCount', { count: m.lines.length }) }}</div> }</td>
+                            <strong>{{ m.consumed | dwQty: m.unit }}</strong><div class="sub">{{ t('production.consumed.linesCount', { count: m.lines.length }) }}</div>
+                            @if (m.delivered) { <div class="sub" [title]="t('production.consumed.deliveredHint')">{{ t('production.consumed.delivered', { quantity: (m.delivered | dwQty: m.unit) }) }}</div> } }</td>
                           <td class="prog">@if (m.planned !== null && +m.planned > 0 && m.lines.length > 0) {
                             <div class="meter"><div class="bar"><span [style.inline-size.%]="share(m)" [class.over]="over"></span></div><span class="pct" [class.over]="over">{{ ratio(m) | dwNumber: 0 }} %</span></div> }</td>
                           <td class="num var-col">@if (m.variance === null) { <span class="dw-faint">—</span> } @else {

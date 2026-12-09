@@ -3688,7 +3688,9 @@
       "noArticleMaterials": "L'article de cet OF n'a pas encore de matières premières. Ajoutez-les sur sa fiche (Référentiel › Articles), puis saisissez ici ce qui a été consommé.",
       "noLotNamed": "Aucun lot reçu précisé : le coût vient du prix moyen de la matière, s'il est connu.",
       "client": "Client",
-      "referenceHint": "Aucun lot reçu n'a de prix : estimé au prix de référence de la matière (son dernier achat)."
+      "referenceHint": "Aucun lot reçu n'a de prix : estimé au prix de référence de la matière (son dernier achat).",
+      "delivered": "livré à la coupe : {{quantity}}",
+      "deliveredHint": "Rouleaux envoyés par le magasin à la salle de coupe pour cet OF (ERP). Livré moins coupé, chutes et défauts : le métrage manquant."
     },
     "produced": {
       "title": "Lots fabriqués",

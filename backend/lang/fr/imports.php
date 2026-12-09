@@ -43,7 +43,7 @@ return [
         ],
         'consumptions' => [
             'manufacturing_order' => 'N° d\'OF', 'material' => 'Matière première (référence)', 'consumed_quantity' => 'Quantité consommée', 'batch_number' => 'N° de lot reçu',
-            'step' => 'Étape', 'site' => 'Site', 'consumed_on' => 'Date',
+            'step' => 'Étape', 'site' => 'Site', 'consumed_on' => 'Date', 'delivered_quantity' => 'Métrage livré à la coupe',
         ],
         'produced_lots' => [
             'lot_number' => 'N° de lot fabriqué', 'manufacturing_order' => 'N° d\'OF', 'quantity' => 'Quantité fabriquée', 'produced_on' => 'Date de fabrication', 'status' => 'Statut',

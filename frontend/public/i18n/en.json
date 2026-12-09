@@ -3688,7 +3688,9 @@
       "noArticleMaterials": "The article of this MO has no raw materials yet. Add them on its page (Catalogue › Articles), then enter here what was consumed.",
       "noLotNamed": "No received lot named: the cost comes from the average price of the material, when known.",
       "client": "Client",
-      "referenceHint": "No received lot has a price: estimated at the material's reference price (its last purchase)."
+      "referenceHint": "No received lot has a price: estimated at the material's reference price (its last purchase).",
+      "delivered": "delivered to cutting: {{quantity}}",
+      "deliveredHint": "Rolls the store sent to the cutting room for this order (ERP). Delivered less cut, offcuts and defects: the missing metres."
     },
     "produced": {
       "title": "Produced lots",

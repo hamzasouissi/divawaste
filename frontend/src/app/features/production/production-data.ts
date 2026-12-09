@@ -226,6 +226,8 @@ export interface ConsumedMaterial {
   per_piece: string | null;
   planned: string | null;
   consumed: string;
+  /** What the store delivered to the cutting room for it (rolls), when the ERP says it. */
+  delivered?: string | null;
   variance: string | null;
   variance_pct: number | null;
   allocated: string;

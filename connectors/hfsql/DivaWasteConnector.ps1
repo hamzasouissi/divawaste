@@ -52,7 +52,7 @@ $Fields = @{
     produced_lots        = @('lot_number', 'manufacturing_order', 'quantity', 'produced_on', 'status', 'delivered_on', 'external_reference')
     expenses             = @('manufacturing_order', 'reference', 'description', 'amount', 'category', 'incurred_on', 'currency')
     received_lots        = @('material', 'batch_number', 'supplier', 'received_on', 'batch_quantity', 'unit_price', 'currency', 'external_reference')
-    consumptions         = @('manufacturing_order', 'material', 'consumed_quantity', 'consumed_on')
+    consumptions         = @('manufacturing_order', 'material', 'consumed_quantity', 'consumed_on', 'delivered_quantity')
     waste_lots           = @('site', 'zone', 'waste_type', 'material', 'material_quantity', 'material_unit', 'weight_estimated', 'generated_at', 'manufacturing_order', 'notes', 'external_reference')
 }
 # What makes a line the same line from one run to the next.
@@ -327,13 +327,26 @@ function Read-Erp {
     # Consumption of an OF: what left for it (trims, rolls) less what came back.
     if ($ofs.Count -gt 0) {
         $consumed = @{}
-        $moves = Invoke-Query "SELECT IDOFabrication, IDMP, IDMP_Conteneur, TYPE, Qtte, DATE FROM MvtStock WHERE TYPE IN (6, 7, 14, 15, 17, 21) AND IDOFabrication > 0 AND DATE >= $SinceSql"
+        $moves = Invoke-Query "SELECT IDOFabrication, IDMP, IDMP_Conteneur, TYPE, Qtte, DATE FROM MvtStock WHERE TYPE IN (6, 7, 14, 15, 17, 20, 21) AND IDOFabrication > 0 AND DATE >= $SinceSql"
+        # What the store delivered to the cutting room for the OF (20: the rolls sent there, the workshop's « métrage livré
+        # magasin »), each roll once (the ERP writes the move out of the store and into the cutting room). Not consumption:
+        # the roll counts by its cut (7), what it really gave; what was delivered and never cut nor became waste is missing.
+        $delivered = @{}
+        $sentToCutting = @{}
         # A roll sent to a subcontractor (21) that the cutting room never cut (no 7 for it) was cut there: it counts once, the ERP
         # writing each of these moves twice. One cut here is counted by its 7, the metres it really gave.
         $cutHere = @{}; foreach ($m in $moves.Rows) { if ([int]$m.TYPE -eq 7) { $cutHere[[string]$m.IDMP_Conteneur] = $true } }
         $sentOut = @{}
         foreach ($m in $moves.Rows) {
             if (-not $ofs.ContainsKey([string]$m.IDOFabrication)) { continue }
+            if ([int]$m.TYPE -eq 20) {
+                $move = "$($m.IDMP_Conteneur)|$($m.IDOFabrication)|$($m.Qtte)|$(Day $m.DATE)"
+                if ([int]$m.IDMP_Conteneur -gt 0 -and $sentToCutting.ContainsKey($move)) { continue }
+                $sentToCutting[$move] = $true
+                $key = "$($m.IDOFabrication)|$($m.IDMP)"
+                $delivered[$key] = [double]$delivered[$key] + [double]$m.Qtte
+                continue
+            }
             if ([int]$m.TYPE -eq 21) {
                 if ([int]$m.IDMP_Conteneur -le 0 -or $cutHere.ContainsKey([string]$m.IDMP_Conteneur)) { continue }
                 $move = "$($m.IDMP_Conteneur)|$($m.IDOFabrication)|$($m.Qtte)|$(Day $m.DATE)"
@@ -346,12 +359,16 @@ function Read-Erp {
             $consumed[$key].qty += $q
             if ($m.DATE -is [DateTime] -and $m.DATE -gt $consumed[$key].last) { $consumed[$key].last = $m.DATE }
         }
+        # A fabric delivered and not cut yet is a line too: nothing consumed, its metres delivered.
+        foreach ($key in $delivered.Keys) { if (-not $consumed.ContainsKey($key)) { $consumed[$key] = @{ qty = 0.0; last = [DateTime]::MinValue } } }
         foreach ($key in $consumed.Keys) {
             $parts = $key.Split('|')
-            if ($consumed[$key].qty -le 0) { continue }
+            $given = 0.0; if ($delivered.ContainsKey($key)) { $given = $delivered[$key] }
+            if ($consumed[$key].qty -le 0 -and $given -le 0) { continue }
             $material = & $materialRef $parts[1]
             if ($null -eq $material) { continue }
-            [void]$rows.consumptions.Add([ordered]@{ manufacturing_order = $ofs[$parts[0]]; material = $material; consumed_quantity = (Text $consumed[$key].qty); consumed_on = (Day $consumed[$key].last) })
+            [void]$rows.consumptions.Add([ordered]@{ manufacturing_order = $ofs[$parts[0]]; material = $material; consumed_quantity = (Text ([math]::Max(0.0, $consumed[$key].qty)))
+                consumed_on = (Day $consumed[$key].last); delivered_quantity = $(if ($given -gt 0) { Text $given } else { '' }) })
         }
     }
 

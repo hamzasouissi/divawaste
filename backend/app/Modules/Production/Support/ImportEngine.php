@@ -87,7 +87,9 @@ final class ImportEngine
             'batch_quantity' => ['decimal', false], 'unit_price' => ['decimal', false], 'total_amount' => ['decimal', false], 'delivery_cost' => ['decimal', false], 'currency' => ['text', false],
             'delivery_note' => ['text', false], 'invoice_reference' => ['text', false], 'external_reference' => ['text', false]],
         'consumptions' => ['manufacturing_order' => ['text', true], 'material' => ['text', true], 'consumed_quantity' => ['decimal', true], 'batch_number' => ['text', false],
-            'step' => ['text', false], 'site' => ['text', false], 'consumed_on' => ['date', false]],
+            'step' => ['text', false], 'site' => ['text', false], 'consumed_on' => ['date', false],
+            // What the store delivered to the cutting room for it (the rolls sent there), beside what was consumed.
+            'delivered_quantity' => ['decimal', false]],
         'produced_lots' => ['lot_number' => ['text', true], 'manufacturing_order' => ['text', true], 'quantity' => ['integer', true], 'produced_on' => ['date', false], 'status' => ['text', false],
             'delivered_on' => ['date', false], 'step' => ['text', false], 'site' => ['text', false], 'external_reference' => ['text', false]],
         'expenses' => ['manufacturing_order' => ['text', true], 'reference' => ['text', true], 'description' => ['text', true], 'amount' => ['decimal', true], 'category' => ['text', false],
@@ -150,6 +152,7 @@ final class ImportEngine
         'quantity_produced' => ['quantite produite', 'qte produite', 'produit', 'produced', 'realise', 'quantite realisee'],
         'quantity_per_piece' => ['consommation', 'conso', 'consommation par piece', 'consumption', 'per piece'],
         'consumed_quantity' => ['consommation', 'conso', 'quantite consommee', 'qte consommee', 'consumed', 'consumption'],
+        'delivered_quantity' => ['metrage livre', 'metrage livre magasin', 'livre magasin', 'livre a la coupe', 'quantite livree', 'delivered', 'delivered to cutting'],
         'pieces_done' => ['pieces', 'pieces realisees', 'pieces done', 'quantite etape'],
         'ordered_on' => ['date', 'date commande', 'order date'],
         'due_on' => ['echeance', 'date livraison', 'livraison', 'due date', 'delivery date'],
@@ -731,7 +734,8 @@ final class ImportEngine
             ->where(fn ($query) => $batchId === null ? $query->whereNull('raw_material_batch_id') : $query->where('raw_material_batch_id', $batchId))
             ->where(fn ($query) => $stepId === null ? $query->whereNull('production_step_id') : $query->where('production_step_id', $stepId))->exists();
         $changed = $this->sync('production_order_consumptions', ['production_order_id' => $of->id, 'raw_material_id' => $material->id, 'raw_material_batch_id' => $batchId, 'production_step_id' => $stepId],
-            array_filter(['quantity' => $v['consumed_quantity'], 'site_id' => $v['site'] === null ? null : $this->site($companyId, $v['site'], 'consumptions.site'), 'consumed_on' => $v['consumed_on']],
+            array_filter(['quantity' => $v['consumed_quantity'], 'delivered_quantity' => $v['delivered_quantity'],
+                'site_id' => $v['site'] === null ? null : $this->site($companyId, $v['site'], 'consumptions.site'), 'consumed_on' => $v['consumed_on']],
                 fn ($value) => $value !== null), ['company_id' => $companyId]);
         if ($changed) {
             LotCost::refreshOrders([(int) $of->id]);

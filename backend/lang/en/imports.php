@@ -43,7 +43,7 @@ return [
         ],
         'consumptions' => [
             'manufacturing_order' => 'Manufacturing order number', 'material' => 'Raw material (reference)', 'consumed_quantity' => 'Quantity consumed', 'batch_number' => 'Received lot number',
-            'step' => 'Stage', 'site' => 'Site', 'consumed_on' => 'Date',
+            'step' => 'Stage', 'site' => 'Site', 'consumed_on' => 'Date', 'delivered_quantity' => 'Delivered to the cutting room',
         ],
         'produced_lots' => [
             'lot_number' => 'Produced lot number', 'manufacturing_order' => 'Manufacturing order number', 'quantity' => 'Quantity produced', 'produced_on' => 'Produced on', 'status' => 'Status',
